@@ -65,9 +65,12 @@
   .look-ssul-photo #ltitle em { color:#ffe14a; }
   .look-ssul-photo #frame { left:0; top:380px; width:1080px; height:1360px; }
   .look-ssul-photo #box { border-radius:0; box-shadow:none; }
-  .look-ssul-photo #cap { left:46px; right:46px; top:1400px; height:300px; }
+  /* 자막은 화면 아래 20%(쇼츠·릴스 제목·버튼이 덮는 자리) 위로: 가운데 약 1300px */
+  .look-ssul-photo #cap { left:46px; right:46px; top:1150px; height:300px; }
   .look-ssul-photo .cap { font-family:B; font-size:74px; line-height:1.28; color:#fff; -webkit-text-stroke:15px #000; paint-order:stroke fill; letter-spacing:-1px; }
-  .look-ssul-photo .cap .now, .look-ssul-photo .cap .em { color:#ffe14a; }
+  /* 2026-11-30: 읽는 단어(now)까지 노랑이면 강조가 아무 데나 붙은 것처럼 보였다 → 노랑은 *강조*만 */
+  .look-ssul-photo .cap .now { color:#fff; }
+  .look-ssul-photo .cap .em { color:#ffe14a; }
   .look-ssul-photo .sticker, .look-ssul-photo .emoji { display:none !important; }
   .look-ssul-photo #bar { background:#ffe14a; height:8px; } .look-ssul-photo #track { height:8px; background:#1d1d1d; }
 
@@ -248,8 +251,9 @@ function mediaTransform(t) {
     else if (ev.type === 'pan') { prevPan = panX; panX = prevPan + ((ev.dir || 1) * 70 - prevPan) * ease.out(p); }
     else if (ev.type === 'shake' && t - ev.at < 0.6) { const k = 1 - (t - ev.at) / 0.6; jx += Math.sin(t * 90) * 22 * k; jy += Math.cos(t * 70) * 14 * k; }
     else if (ev.type === 'bounce' && t - ev.at < 0.45) pulse += Math.sin(((t - ev.at) / 0.45) * Math.PI) * 0.09;
+    else if (ev.type === 'step') { const q = clamp((t - ev.at) / 0.22); prevZoom = zoom; zoom = prevZoom + (Math.min(1.24, prevZoom + 0.07) - prevZoom) * ease.out(q); prevPan = panX; panX = prevPan + (ev.dir * 46 - prevPan) * ease.out(q); }
   }
-  const kb = 1 + 0.05 * (t / S.seconds);
+  const kb = 1 + (S.kind === 'image' ? 0.1 : 0.05) * (t / S.seconds); // 사진은 더 눈에 띄게 천천히 확대
   // 등장(PPT 애니메이션처럼)
   const e = clamp(t / 0.42);
   if (S.enter === 'slide') extra = `translateX(${(1 - ease.out(e)) * 1100}px)`;

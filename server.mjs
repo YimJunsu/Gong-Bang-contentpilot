@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { runAI, lastJson } from './ai.mjs';
 import * as naver from './naver.mjs';
 import next from 'next';
-import { renderShort, FONT_CHOICES } from './video.mjs';
+import { renderShort, FONT_CHOICES, ffmpeg, duration } from './video.mjs';
 import { TITLE_STYLES, CLIP_STYLES } from './title-styles.mjs';
 // 사용자가 고른 글꼴·스타일만 남긴다(모르는 값은 버리고 탭 기본값을 쓴다)
 const fontPick = (input) => (FONT_CHOICES[input.titleFont] ? { titleFont: input.titleFont } : {});
@@ -21,7 +21,7 @@ const nvVisits = () => import(`${pathToFileURL(path.join(path.dirname(fileURLToP
 const onPage = async (profile, name, ...args) => { const mod = await nvVisits(); return naver.usePage(config, profile, (page) => mod[name](page, ...args)); };
 import { reelPrompt, ssulPrompt, validateReel, validateImages, assignMedia, normalizeTopics } from './reel.mjs';
 import { createCampaignService } from './campaigns.mjs';
-import { searchVideos, searchUrl, videoInfo, download, contactSheets, pickPrompt, pickIds, scriptPrompt, validateClip, notCompilation, withCredits, renderClip, youtubeUrl, transcript, extract, EXTRACT_FORMATS } from './clip.mjs';
+import { searchVideos, searchUrl, videoInfo, download, contactSheets, pickPrompt, pickIds, scriptPrompt, loudLevels, loudPeaks, reviewPrompt, reviewOf, validateClip, notCompilation, withCredits, renderClip, youtubeUrl, transcript, isKorean, extract, EXTRACT_FORMATS } from './clip.mjs';
 import { networkSettings } from './network.mjs';
 import * as character from './character.mjs';
 import { renderCharacter } from './character-render.mjs';
@@ -281,6 +281,20 @@ const freeDir = (base) => { let dir = base; for (let n = 2; existsSync(dir); n +
 const newShortDir = (kind, title) => freeDir(path.join(SHORTS(), SHORT_FOLDERS[kind] || '기타', `${today().replace(/-/g, '')}-${folderTitle(title)}`));
 const writeUploadTxt = (dir, script) => fs.writeFile(path.join(dir, UPLOAD_TXT), uploadText(script));
 // 대본이 정해진 뒤: 업로드 txt를 쓰고, 새로 만든 폴더면 업로드 제목으로 이름을 바꾼다(실패하면 원래 이름 그대로)
+// 클립 완성본 자동 검수(2026-11-30): 1.5초마다 한 칸 점검 그림 → AI가 제목·장면 불일치, 글자 겹침, 얼굴 가림, 밋밋한 첫 장면, 번역 빠짐을 본다
+async function reviewClip(dir, script, engine, log) {
+  try {
+    const sheet = path.join(dir, 'review.jpg');
+    const secs = await duration(path.join(dir, 'short.mp4'));
+    await ffmpeg(['-i', path.join(dir, 'short.mp4'), '-vf', `fps=1/1.5,scale=300:-2,tile=6x${Math.max(1, Math.ceil(secs / 1.5 / 6))}`, '-frames:v', '1', '-q:v', '3', sheet], () => {});
+    const review = reviewOf(lastJson(await runAI(config, engine, reviewPrompt(script, sheet), { cwd: dir, log })));
+    log(review.ok ? '자동 검수: 문제 없음' : `자동 검수: 문제 ${review.problems.length}개 — ${review.problems.join(' / ')}`);
+    return review;
+  } catch (e) {
+    log(`자동 검수를 건너뜀: ${e.message}`);
+    return { ok: true, problems: [], skipped: true };
+  }
+}
 async function settleShortDir(job, dir, script, log) {
   let out = dir;
   if (!job.input.dir) {
@@ -625,8 +639,13 @@ const jobTypes = {
       const cats = Object.values(AUTO_CATS).filter((c) => c.kind === want).sort(() => Math.random() - 0.5);
       const used = usedIds();
       for (const cat of cats) {
-        const [v] = await findFresh(cat, 1, used, log);
-        if (v) { log(`빈 칸 → [${cat.name}] ${v.title} · ${v.channel} · 조회 ${v.views}`); markUsed(v); topic = v.title; urls = [v.url]; break; }
+        // 후보 3개까지: 지워졌거나 막힌 영상(This video is not available)은 쓴 것으로 표시하고 다음으로(2026-11-30)
+        for (const v of await findFresh(cat, 3, used, log)) {
+          markUsed(v);
+          try { await videoInfo(config, v.url); } catch (e) { log(`빈 칸 후보 건너뜀(볼 수 없음): ${v.title}`); continue; }
+          log(`빈 칸 → [${cat.name}] ${v.title} · ${v.channel} · 조회 ${v.views}`); topic = v.title; urls = [v.url]; break;
+        }
+        if (urls.length) break;
       }
       if (!urls.length) throw new Error('요즘 뜨는 새 영상을 찾지 못했습니다. 인물·화제나 영상 주소를 넣어 주세요');
       job.input = { ...job.input, topic, urls }; saveJobs();
@@ -644,9 +663,11 @@ const jobTypes = {
     } else {
       log(`유튜브에서 찾는 중: ${topic}`);
       // ponytail: 저작권 기본값(가) — 연예인 핫은 인증 배지가 있는 채널만(큰 팬 채널도 인증일 수 있어 '공식' 보장은 아니다).
-      // 해외 재밌는 영상은 원작자 채널만: 모음·재업로드·리액션으로 보이는 후보를 빼고, 남은 것 중 원작자 영상을 AI가 고른다
+      // 웃긴 영상은 원작자 채널만: 모음·재업로드·리액션으로 보이는 후보를 빼고, 남은 것 중 원작자 영상을 AI가 고른다
       const viral = job.input.kind === 'viral';
       let found = hotFound || (viral ? (await searchVideos(config, topic, 25)).filter(notCompilation) : (await searchVideos(config, topic)).filter((v) => v.verified));
+      // 웃긴 영상: 조회 1만 미만(463회 브이로그가 뽑힘, 2026-11-30)·브이로그는 뺀다. 다 빠지면 그대로 둔다
+      if (viral && !hotFound) { const big = found.filter((v) => !(v.views < 10000) && !/브이로그|vlog/i.test(v.title)); if (big.length) found = big; }
       // ① 주제 모음('관객 난입 레전드' 등): 제목 검색으론 장면이 확실한 공식 영상이 2개 남짓(2026-11-22) →
       // AI가 알려진 장면을 인물별 검색어로 꼽고(celebtrend themeQueriesPrompt), 검색어마다 공식 영상 상위 3개를 모은다
       if (!viral && !hotFound && isThemeTopic(topic)) {
@@ -663,7 +684,9 @@ const jobTypes = {
       log(`후보 ${found.length}개 → ${engine}로 고르는 중`);
       const picks = pickIds(lastJson(await runAI(config, engine, pickPrompt({ ...job.input, kind: job.input.kind === 'viral' ? 'viral' : 'celeb' }, found), { cwd: dir, log })), found, job.input.kind === 'viral' ? 2 : 5);
       infos = [];
-      for (const v of picks) infos.push(await videoInfo(config, v.url));
+      // 지워졌거나 막힌 영상(This video is not available)은 건너뛴다 — 한 개 때문에 전체가 실패하지 않게(2026-11-30)
+      for (const v of picks) { try { infos.push(await videoInfo(config, v.url)); } catch (e) { log(`원본 건너뜀(볼 수 없음): ${v.title} — ${String(e.message).slice(0, 80)}`); } }
+      if (!infos.length) throw new Error('고른 영상을 모두 볼 수 없습니다. 다시 생성해 주세요');
       if (hotFound) picks.forEach(markUsed);
     }
     const sources = [];
@@ -673,26 +696,41 @@ const jobTypes = {
       // 파일 이름은 영상 id로: 다시 생성 때 같은 영상이면 받지 않고, 다른 영상이 남은 파일을 대신 쓰지 않게
       const file = await download(config, info.url, path.join(dir, 'src', info.id), log);
       const sheets = await contactSheets(file, path.join(dir, 'src', `sheet-${info.id}`));
-      // ② 해외 영상: 영어 대사(자막 파일)를 받아 한글 번역 자막을 달게 한다
-      const talk = job.input.kind === 'viral' ? await transcript(config, info.url, path.join(dir, 'src', `sub-${info.id}`), log).catch(() => []) : [];
-      if (talk.length) log(`원본 ${n} 영어 대사 ${talk.length}줄 → 한글 자막으로`);
-      sources.push({ n, url: info.url, title: info.title, channel: info.channel, duration: info.duration, hot: info.hot, sheets, transcript: talk, file: path.relative(dir, file) });
+      // ② 웃긴 영상: 해외면 영어 대사 → 한글 번역 자막, 국내(한글 제목)면 한국어 대사 → 받아쓰기 자막
+      const lang = isKorean(`${info.title} ${info.channel}`) ? 'ko' : 'en';
+      const talk = job.input.kind === 'viral' ? await transcript(config, info.url, path.join(dir, 'src', `sub-${info.id}`), log, lang).catch(() => []) : [];
+      if (talk.length) log(`원본 ${n} ${lang === 'ko' ? '한국어' : '영어'} 대사 ${talk.length}줄 → ${lang === 'ko' ? '받아쓰기' : '한글 번역'} 자막으로`);
+      // 소리가 확 커지는 순간(웃음·함성 후보) → 첫 장면·터지는 순간 고르기에 쓴다(2026-11-30)
+      const loud = loudPeaks(await loudLevels(file).catch(() => []));
+      if (loud.length) log(`원본 ${n} 소리 터지는 순간: ${loud.join(', ')}초`);
+      sources.push({ n, url: info.url, title: info.title, channel: info.channel, duration: info.duration, hot: info.hot, loud, lang, sheets, transcript: talk, file: path.relative(dir, file) });
     }
-    log(`${engine}로 구간·자막 고르는 중`);
-    await fs.rm(path.join(dir, 'script.json'), { force: true });
     const kind = job.input.kind === 'viral' ? 'viral' : 'celeb';
-    const output = await runAI(config, engine, scriptPrompt({ ...job.input, kind, seconds: lengthRange(kind, job.input.length) }, sources), { cwd: dir, log });
-    const raw = parseJson(await fs.readFile(path.join(dir, 'script.json'), 'utf8').catch(() => 'null')) || lastJson(output);
     const kept = sources.map(({ n, url, title, channel, duration, file }) => ({ n, url, title, channel, duration, file }));
-    const script = { ...validateClip(raw, kept), kind, ...fontPick(job.input), ...(CLIP_STYLES[job.input.clipStyle] ? { clipStyle: job.input.clipStyle } : {}), sources: kept, mute: Boolean(job.input.mute) };
-    // ② 해설 대본이면 해설 형식 화면(검정 + 노랑/흰 제목, ©원작자). 고른 형식이 있으면 그대로
-    if (script.narrate && !script.clipStyle) script.clipStyle = 'story';
-    if (kind === 'celeb' && !script.clipStyle) script.clipStyle = 'issue'; // ① 새 대본은 이슈 형식(2026-11-22)
-    script.description = withCredits(script.description, kept);
-    await fs.writeFile(path.join(dir, 'script.json'), JSON.stringify(script, null, 2));
-    dir = await settleShortDir(job, dir, script, log);
-    log(`구간 ${script.scenes.length}개 → 렌더링`);
-    return { dir, video: await renderClip(dir, script, { chromePath: config.chromePath, tts: ttsOptions(), log }) };
+    // 대본 → 렌더 → 자동 검수. 검수에서 문제가 나오면 그 내용을 알려 주고 한 번만 다시 만든다
+    let feedback = '', video, script;
+    for (let round = 1; round <= 2; round++) {
+      log(round === 1 ? `${engine}로 구간·자막 고르는 중` : `검수에서 나온 문제를 고쳐 다시 만드는 중`);
+      await fs.rm(path.join(dir, 'script.json'), { force: true });
+      const prompt = scriptPrompt({ ...job.input, kind, seconds: lengthRange(kind, job.input.length) }, sources) + (feedback ? `\n\n지난번 완성본 검수에서 나온 문제(반드시 고친다):\n${feedback}` : '');
+      const output = await runAI(config, engine, prompt, { cwd: dir, log });
+      const raw = parseJson(await fs.readFile(path.join(dir, 'script.json'), 'utf8').catch(() => 'null')) || lastJson(output);
+      script = { ...validateClip(raw, kept), kind, ...fontPick(job.input), ...(CLIP_STYLES[job.input.clipStyle] ? { clipStyle: job.input.clipStyle } : {}), sources: kept, mute: Boolean(job.input.mute) };
+      // ② 해설 대본이면 해설 형식 화면(검정 + 노랑/흰 제목, ©원작자). 고른 형식이 있으면 그대로
+      if (script.narrate && !script.clipStyle) script.clipStyle = 'story';
+      if (kind === 'celeb' && !script.clipStyle) script.clipStyle = 'issue'; // ① 새 대본은 이슈 형식(2026-11-22)
+      script.description = withCredits(script.description, kept);
+      await fs.writeFile(path.join(dir, 'script.json'), JSON.stringify(script, null, 2));
+      if (round === 1) dir = await settleShortDir(job, dir, script, log);
+      log(`구간 ${script.scenes.length}개 → 렌더링`);
+      video = await renderClip(dir, script, { chromePath: config.chromePath, tts: ttsOptions(), log });
+      const review = await reviewClip(dir, script, engine, log);
+      script.review = { ...review, round };
+      await fs.writeFile(path.join(dir, 'script.json'), JSON.stringify(script, null, 2));
+      if (review.ok || !review.problems.length) break;
+      feedback = review.problems.map((p) => `- ${p}`).join('\n');
+    }
+    return { dir, video };
   },
   async write(job, log) {
     const since = Date.now() - 5000;

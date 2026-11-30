@@ -32,7 +32,7 @@ console.log('clip.check ok');
   if (!ok('Drummer pulls out new sticks for guests', 'Drumeo') || ok('TRY NOT TO LAUGH compilation', 'x') || ok('고양이 웃긴 영상 모음', '냥이') || ok('First time reaction to', 'React Guy')) throw new Error('모음·리액션 거르기');
   if (!pickPrompt({ topic: 'drum', kind: 'viral' }, []).includes('원작자 채널 영상만')) throw new Error('viral 고르기 지시');
   const sp = scriptPrompt({ topic: 'x', kind: 'viral', narrate: false, seconds: [10, 20] }, []);
-  if (!sp.includes('구간 1~4개') || !sp.includes('10~20초')) throw new Error('viral 대본 지시');
+  if (!sp.includes('구간 2~5개') || !sp.includes('10~20초')) throw new Error('viral 대본 지시');
   if (!sp.includes('오 지린다;') || !sp.includes('난입함')) throw new Error('viral 말투 지시');
   const { clipStyleOf } = await import('./title-styles.mjs');
   if (clipStyleOf({ kind: 'celeb' }).layout !== 'issue' || clipStyleOf({ kind: 'celeb', accent: 'purple' }).k !== '#a855ff' || clipStyleOf({ kind: 'viral' }).layout !== 'stamp' || clipStyleOf({ kind: 'celeb', clipStyle: 'chip' }).layout !== 'slim') throw new Error('탭별 기본 형식');
@@ -103,8 +103,10 @@ console.log('clip.check ok');
   assert.ok(tail.every((t) => t.length > 4), tail.join(' | '));
   const fast = narrationCaps(parts, 3, 1.3);
   assert.ok(fast.every((c) => c.end <= 3));
-  const pr = scriptPrompt({ topic: 'x', kind: 'viral' }, [{ n: 1, title: 't', channel: 'c', duration: 30, sheets: [] }]);
-  assert.match(pr, /"say"/); assert.match(pr, /그리고 잠시 후/);
+  const pr = scriptPrompt({ topic: 'x', kind: 'viral', narrate: true }, [{ n: 1, title: 't', channel: 'c', duration: 30, sheets: [] }]);
+  assert.match(pr, /"say"/);
+  // 2026-11-30: ② 기본은 해설 없음(원본 소리 + 번역 자막)
+  assert.doesNotMatch(scriptPrompt({ topic: 'x', kind: 'viral' }, [{ n: 1, title: 't', channel: 'c', duration: 30, sheets: [] }]), /"say"/); assert.match(pr, /그리고 잠시 후/);
   assert.doesNotMatch(scriptPrompt({ topic: 'x', kind: 'viral', narrate: false }, [{ n: 1, title: 't', channel: 'c', duration: 30, sheets: [] }]), /"say"/);
   console.log('clip.check story ok');
 }
@@ -137,4 +139,23 @@ console.log('clip.check ok');
   assert.match(f, /crop=1920:216:0:864/); assert.match(f, /flags=neighbor/); assert.match(f, /\[mv\]$/);
   assert.equal(mosaicFilter([], [1920, 1080]), '');
   console.log('clip.check cover ok');
+}
+
+{
+  // 2026-11-30 바로 올리기: 소리 터지는 순간·확대·검수
+  const { loudPeaks, reviewOf, reviewPrompt } = await import('./clip.mjs');
+  const lv = Array(40).fill(-30); lv[10] = -12; lv[11] = -13; lv[30] = -20; lv[2] = -5;
+  assert.deepEqual(loudPeaks(lv), [5, 15]); // 앞 2초(i<4)는 건너뜀, 이웃 칸은 하나로
+  assert.deepEqual(loudPeaks(Array(20).fill(-60)), []);
+  assert.match(cropFilter([50, 40], 1200, 1.2), /\/1\.2'/);
+  assert.match(cropFilter([50, 40], 1200), /\/1'/);
+  const z = validateClip({ title: ['a'], scenes: [{ src: 1, start: 0, end: 5, zoom: 2, caption: 'c' }, { src: 1, start: 5, end: 8, zoom: 'x', caption: 'd' }] }, sources);
+  assert.equal(z.scenes[0].zoom, 1.3); assert.equal(z.scenes[1].zoom, undefined);
+  assert.deepEqual(reviewOf({ ok: false, problems: ['a', ''] }), { ok: false, problems: ['a'] });
+  assert.equal(reviewOf(null).ok, true);
+  assert.match(reviewPrompt({ title: ['*x*', 'y'], scenes: [{ src: 1, start: 0, end: 3, caption: 'c' }] }, 'r.jpg'), /r\.jpg[\s\S]*x \/ y[\s\S]*"ok"/);
+  const vp = scriptPrompt({ topic: 'x', kind: 'viral' }, [{ n: 1, title: 't', channel: 'c', duration: 30, sheets: [], loud: [4, 12] }]);
+  assert.match(vp, /소리가 확 커지는 순간.*4, 12/); assert.match(vp, /12초 넘게/); assert.match(vp, /"zoom"/);
+  assert.match(scriptPrompt({ topic: 'x', kind: 'celeb' }, [{ n: 1, title: 't', channel: 'c', duration: 30, sheets: [], loud: [7] }]), /소리가 확 커지는 순간.*7/);
+  console.log('clip.check ready ok');
 }

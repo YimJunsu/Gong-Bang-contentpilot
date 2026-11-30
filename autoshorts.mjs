@@ -3,13 +3,17 @@
 // 한 번 쓴 영상은 data/autoshorts.json에 남겨 다시 쓰지 않는다.
 import { notCompilation } from './clip.mjs';
 
-// kind: viral = ② 해외 재밌는 영상(원작자 채널만), celeb = ① 연예인 핫(인증 채널만)
+// kind: viral = ② 웃긴 영상(국내·해외, 원작자 채널만), celeb = ① 연예인 핫(인증 채널만)
 export const AUTO_CATS = {
   comedy: { name: '코미디·몰카', kind: 'viral', query: 'funny prank caught on camera', region: 'US', ytCat: 23 },
   animals: { name: '동물', kind: 'viral', query: 'dog cat funny reaction', region: 'US', ytCat: 15 },
   sports: { name: '스포츠 명장면', kind: 'viral', query: 'unbelievable sports moment', region: 'US', ytCat: 17 },
   talkshow: { name: '해외 토크쇼', kind: 'viral', query: 'late night show funny moment', region: 'US', ytCat: 24 },
   music: { name: '공연 해프닝', kind: 'viral', query: 'concert crowd unexpected moment', region: 'US', ytCat: 10 },
+  // 국내 웃긴 영상(2026-11-30 사용자: 해외만이 아니라 국내도 → '웃긴 영상'으로 통일)
+  krfunny: { name: '국내 웃긴 영상', kind: 'viral', query: '웃긴 영상 레전드 상황', region: 'KR', ytCat: 23 },
+  krprank: { name: '국내 몰카·상황극', kind: 'viral', query: '몰카 반응 웃긴', region: 'KR', ytCat: 23 },
+  kranimal: { name: '국내 동물', kind: 'viral', query: '강아지 고양이 웃긴 반응', region: 'KR', ytCat: 15 },
   kpop: { name: 'K-POP 무대', kind: 'celeb', query: '직캠 무대', region: 'KR', ytCat: 10 },
   variety: { name: '예능 클립', kind: 'celeb', query: '예능 레전드 장면', region: 'KR', ytCat: 24 }
 };

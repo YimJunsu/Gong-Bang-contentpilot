@@ -829,7 +829,7 @@ function LengthPick({ kind, value, onChange }) {
   );
 }
 
-// ① 연예인 핫(② 해외 재밌는 영상도 같은 틀): 인물·화제 → 유튜브 원본 구간 → 훅 제목·자막 얹은 세로 영상
+// ① 연예인 핫(② 웃긴 영상도 같은 틀): 인물·화제 → 유튜브 원본 구간 → 훅 제목·자막 얹은 세로 영상
 function ClipForm({ startJob, kind = 'celeb' }) {
   const viral = kind === 'viral';
   const [form, setForm] = useState({ topic: '', notes: '', links: '', mute: false });
@@ -844,7 +844,7 @@ function ClipForm({ startJob, kind = 'celeb' }) {
   };
   return (
     <section className="panel">
-      <label className="field"><span>{viral ? '분야·키워드' : '인물·화제'}</span><input className="topic" value={form.topic} onChange={set('topic')} placeholder={viral ? '비워 두면 요즘 뜨는 해외 영상을 골라 만듭니다 · 예: drummer funny moment' : '비워 두면 요즘 뜨는 무대·예능 영상을 골라 만듭니다 · 예: 미야오 안나 직캠'} />{viral ? <small>영어로 넣으면 해외 원본이 더 잘 나옵니다. 모음·재업로드·리액션 채널은 빼고 원작자 채널 영상만 고릅니다. 한국어 해설 목소리로 소개하고, 결정적 순간은 원본 소리로 보여 줍니다.</small> : <small>한 사람 화제면 예능·인터뷰·무대를 이야기 순서로 섞고, '관객 난입 레전드'처럼 주제를 넣으면 TOP 모음으로 만듭니다.</small>}</label>
+      <label className="field"><span>{viral ? '분야·키워드' : '인물·화제'}</span><input className="topic" value={form.topic} onChange={set('topic')} placeholder={viral ? '비워 두면 요즘 뜨는 국내·해외 웃긴 영상을 골라 만듭니다 · 예: 강아지 반응, drummer funny moment' : '비워 두면 요즘 뜨는 무대·예능 영상을 골라 만듭니다 · 예: 미야오 안나 직캠'} />{viral ? <small>영어로 넣으면 해외 원본이 더 잘 나옵니다. 모음·재업로드·리액션 채널은 빼고 원작자 채널 영상만 고릅니다. 한국어 해설 목소리로 소개하고, 결정적 순간은 원본 소리로 보여 줍니다.</small> : <small>한 사람 화제면 예능·인터뷰·무대를 이야기 순서로 섞고, '관객 난입 레전드'처럼 주제를 넣으면 TOP 모음으로 만듭니다.</small>}</label>
       <label className="field"><span>메모 (선택)</span><textarea value={form.notes} onChange={set('notes')} placeholder={viral ? '예: 마지막 반응 장면 위주로, 제목은 공감형으로' : "예: 표정 위주로, 'GO HARD' 무대만, 제목은 반전형으로"} /></label>
       <label className="field"><span>원본 영상 주소 (선택, 3개까지)</span><textarea value={form.links} onChange={set('links')} placeholder={viral ? 'https://youtu.be/...  비워 두면 원작자 채널에서 찾습니다' : 'https://youtu.be/...  비워 두면 인증(공식) 채널에서 찾습니다'} /><small>남의 영상을 쓰므로 저작권 신고를 받을 수 있습니다. 공식 채널 영상을 짧게, 출처를 붙여 씁니다.</small></label>
       <LengthPick kind={kind} value={length} onChange={setLength} />
@@ -926,7 +926,7 @@ function ShortBoard({ startJob, jobs, kind }) {
   );
 }
 
-// 숏폼 → 만들기: 종류 탭(① 연예인 핫 ② 해외 재밌는 영상 ③ 주제·컨셉 ④ 내 사진·자료 ⑤ 캐릭터). 설계: docs/숏폼-통합-설계.md
+// 숏폼 → 만들기: 종류 탭(① 연예인 핫 ② 웃긴 영상 ③ 주제·컨셉 ④ 내 사진·자료 ⑤ 캐릭터). 설계: docs/숏폼-통합-설계.md
 // 만든 편은 '만든 영상' 화면에서 본다. 여기엔 그 종류에서 지금 만드는 것만 짧게
 const HUB_TABS = [...AI_GROUPS.claude.kinds, ...AI_GROUPS.gpt.kinds].map((id) => [id, SHORT_KINDS[id]]);
 // 맨 위 AI 고르기(2026-11-22): Claude = 원본 영상 편집(①②), ChatGPT = 대본·그림 생성(썰·주제·내 자료·캐릭터). 고른 쪽 탭만 보인다
@@ -1336,7 +1336,7 @@ function Settings({ config, sessions, loggingIn, reload }) {
       <section className="panel" data-tour="settings-ai">
         <h2 className="panel-title">AI</h2>
         <div className="field"><span>기본 엔진</span><Engine value={form.engine} onChange={(v) => { setSaved(''); setForm((f) => ({ ...f, engine: v })); }} /><small>글 생성·썰 숏폼·캐릭터 숏폼(그림 만들기는 codex만 됩니다)</small></div>
-        <div className="field"><span>클립 숏폼 엔진</span><Engine value={form.clipEngine || 'claude'} onChange={(v) => { setSaved(''); setForm((f) => ({ ...f, clipEngine: v })); }} /><small>연예인 영상·해외 재밌는 영상·쇼츠 자동화에서 구간과 자막을 고를 때</small></div>
+        <div className="field"><span>클립 숏폼 엔진</span><Engine value={form.clipEngine || 'claude'} onChange={(v) => { setSaved(''); setForm((f) => ({ ...f, clipEngine: v })); }} /><small>연예인 영상·웃긴 영상·쇼츠 자동화에서 구간과 자막을 고를 때</small></div>
         <label className="field"><span>codex 생각 깊이</span>
           <select value={form.codexEffort || ''} onChange={set('codexEffort')}>
             <option value="">codex 설정 그대로</option>
@@ -1722,7 +1722,7 @@ function AutoShorts({ jobs, startJob, go, config, reload }) {
     await startJob(gpt ? { type: 'autoshorts', ai: 'gpt', kinds: gptKinds, per, length } : { type: 'autoshorts', cats, per, length }, { stay: true });
   };
   const saveKey = async () => { await post('/api/config', { youtubeKey: (key ?? '').trim() }); setKey(null); await reload(); await load(); await dialog.alert(key?.trim() ? 'YouTube API 키를 저장했습니다' : 'YouTube API 키를 지웠습니다. 검색으로 찾습니다', '쇼츠 자동화'); };
-  const groups = [['celeb', '연예인 핫'], ['viral', '해외 재밌는 영상']];
+  const groups = [['celeb', '연예인 핫'], ['viral', '웃긴 영상']];
   return (
     <>
       <Head title="자동 만들기" desc="고르고 '지금 만들기'를 누르면 요즘 뜨는 영상·화제를 찾아 숏폼을 만들어 둡니다. 다 만들면 '만든 영상'에서 보고 직접 올리면 됩니다" />
@@ -1776,7 +1776,7 @@ function AutoShorts({ jobs, startJob, go, config, reload }) {
         <h2 className="panel-title">찾는 곳</h2>
         <p className="muted" style={{ marginTop: 0 }}>
           {info?.hasKey ? 'YouTube API 키가 있어 유튜브 공식 인기 차트에서 먼저 찾고, 모자라면 이번 주 업로드 검색으로 채웁니다.' : 'API 키 없이 이번 주 업로드 검색(조회수 순)으로 찾습니다. 키를 넣으면 유튜브 공식 인기 차트도 씁니다(선택).'}
-          {' '}해외 영상은 모음·재업로드·리액션 채널을 빼고, 연예인은 인증 채널만 씁니다. 한 번 쓴 영상은 다시 쓰지 않습니다{info ? ` (지금까지 ${info.used}개)` : ''}.
+          {' '}웃긴 영상(국내·해외)은 모음·재업로드·리액션 채널을 빼고, 연예인은 인증 채널만 씁니다. 한 번 쓴 영상은 다시 쓰지 않습니다{info ? ` (지금까지 ${info.used}개)` : ''}.
         </p>
         <label className="field"><span>YouTube API 키 (선택)</span>
           <input type="password" value={key ?? (config?.youtubeKey ? '••••••••' : '')} onFocus={() => key === null && setKey('')} onChange={(e) => setKey(e.target.value)} placeholder="Google Cloud에서 받은 YouTube Data API v3 키" />

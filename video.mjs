@@ -309,6 +309,26 @@ function ffmpegPipe(args, log) {
   return { write, end: () => child.stdin.end(), done };
 }
 
+// 장면 이어 붙이기 + 마지막 음량 맞춤(2026-11-30). 쇼츠·릴스는 약 -14 LUFS로 재생되는데 예전 결과물은 -15.6~-20.5로 제각각이었다.
+// 2패스 loudnorm(1패스로 재고 그 값으로 맞춤) → 그림은 다시 인코딩하지 않는다
+export const TARGET_LUFS = -14;
+export async function joinScenes(clips, work, out, log = () => {}) {
+  const list = path.join(work, 'concat.txt');
+  await fs.writeFile(list, clips.map((c) => `file '${c.replace(/\\/g, '/').replace(/'/g, "'\\''")}'`).join('\n'));
+  const raw = path.join(work, 'joined.mp4');
+  await ffmpeg(['-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', raw], log);
+  const norm = `loudnorm=I=${TARGET_LUFS}:TP=-1.5:LRA=11`;
+  const probe = String(await ffmpeg(['-i', raw, '-af', `${norm}:print_format=json`, '-f', 'null', '-'], () => {}).catch(() => ''));
+  const m = probe.match(/\{[^{}]*"input_i"[^{}]*\}/);
+  const v = m ? JSON.parse(m[0]) : null;
+  const second = v && Number.isFinite(+v.input_i) && +v.input_i > -70
+    ? `${norm}:measured_I=${v.input_i}:measured_TP=${v.input_tp}:measured_LRA=${v.input_lra}:measured_thresh=${v.input_thresh}:offset=${v.target_offset}:linear=true`
+    : norm;
+  await ffmpeg(['-i', raw, '-map', '0:v', '-map', '0:a?', '-c:v', 'copy', '-af', `${second},aresample=44100`, '-c:a', 'aac', '-b:a', '192k', '-ar', '44100', '-movflags', '+faststart', out], log);
+  if (v) log(`음량 맞춤: ${(+v.input_i).toFixed(1)} → ${TARGET_LUFS} LUFS`);
+  return out;
+}
+
 // 한 장면의 무대 데이터: 자막 단어 타이밍·카메라 이벤트·스티커
 function sceneData(scene, v, i, ctx) {
   const captions = [];
@@ -329,6 +349,9 @@ function sceneData(scene, v, i, ctx) {
     if (part.tone === 'excited') emojis.push({ src: EMOJI('sparkles'), at: part.start, end: part.end, x: 40, y: 540 });
   });
   if (captions.length) { captions[0].start = 0; captions.at(-1).end = v.seconds; }
+  // 2026-11-30: 사진 한 장이 7초씩 멈춰 있어 슬라이드쇼 같았다 → 사진 장면은 자막이 바뀔 때마다 살짝 당기고 옆으로(컷 넘어가는 느낌)
+  const still = scene.media && IMAGE.test(scene.media);
+  if (still) captions.slice(1).forEach((c, k) => { if (!events.some((e) => Math.abs(e.at - c.start) < 0.4)) events.push({ type: 'step', at: c.start, dir: k % 2 ? -1 : 1 }); });
   captions.forEach((c, k) => { if (k < captions.length - 1 && captions[k + 1].start - c.end < 0.3) c.end = captions[k + 1].start; });
   const loud = v.parts.find((p) => p.tone !== 'normal' && p.tone !== 'whisper');
   const media = scene.media ? path.resolve(ctx.dir, scene.media) : null;
@@ -431,10 +454,7 @@ export async function renderShort(dir, script, { tts = {}, log = () => {} } = {}
     await Promise.all(Array.from({ length: Math.min(CONCURRENCY, scenes.length) }, worker));
   } finally { await browser.close(); }
 
-  const list = path.join(work, 'concat.txt');
-  await fs.writeFile(list, clips.map((c) => `file '${c.replace(/\\/g, '/').replace(/'/g, "'\\''")}'`).join('\n'));
-  const out = path.join(dir, 'short.mp4');
-  await ffmpeg(['-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', '-movflags', '+faststart', out], log);
+  const out = await joinScenes(clips, work, path.join(dir, 'short.mp4'), log);
   log(`완성: ${out} (${(await duration(out)).toFixed(1)}초)`);
   return out;
 }

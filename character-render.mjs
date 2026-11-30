@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium } from 'playwright-core';
-import { buildVoice, renderScene, sfx, ffmpeg, duration, FONT_CHOICES } from './video.mjs';
+import { buildVoice, renderScene, sfx, ffmpeg, duration, FONT_CHOICES, joinScenes } from './video.mjs';
 import { charDir, wrapCaption } from './character.mjs';
 import { LOOKS } from './shorts-kinds.mjs';
 
@@ -62,10 +62,7 @@ export async function renderCharacter(dir, script, { root, tts = {}, voice = '',
       log(`장면 ${i + 1}/${script.scenes.length}: ${data.seconds.toFixed(1)}초 · ${((Date.now() - t0) / 1000).toFixed(0)}초 걸림`);
     }
   } finally { await browser.close(); }
-  const list = path.join(work, 'concat.txt');
-  await fs.writeFile(list, clips.map((c) => `file '${c.replace(/\\/g, '/').replace(/'/g, "'\\''")}'`).join('\n'));
-  const out = path.join(dir, 'short.mp4');
-  await ffmpeg(['-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', '-movflags', '+faststart', out], log);
+  const out = await joinScenes(clips, work, path.join(dir, 'short.mp4'), log);
   log(`완성: ${out} (${(await duration(out)).toFixed(1)}초)`);
   return out;
 }

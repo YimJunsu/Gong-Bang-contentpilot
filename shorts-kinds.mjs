@@ -2,7 +2,7 @@
 // job = 그 탭이 만드는 작업 종류, lengths = 짧게/보통/길게의 [최소초, 최대초]
 export const SHORT_KINDS = {
   celeb: { name: '연예인 핫', job: 'clip', lengths: { short: [15, 25], normal: [20, 35], long: [35, 50] } },
-  viral: { name: '해외 재밌는 영상', job: 'clip', lengths: { short: [20, 30], normal: [25, 40], long: [40, 58] } },
+  viral: { name: '웃긴 영상', job: 'clip', lengths: { short: [18, 28], normal: [25, 35], long: [35, 50] } },
   ssul: { name: '썰', job: 'reel', lengths: { short: [30, 45], normal: [45, 60], long: [60, 90] } },
   topic: { name: '주제·정보', job: 'reel', lengths: { short: [25, 40], normal: [40, 60], long: [60, 90] } },
   character: { name: '캐릭터', job: 'character', lengths: { short: [20, 30], normal: [30, 40], long: [40, 55] } },
