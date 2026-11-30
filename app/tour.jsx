@@ -38,7 +38,7 @@ export const TOURS = {
   setup: [
     { title: '공방-콘텐츠파일럿 시작하기', body: [
       '이 PC에서 돌아가는 콘텐츠 작업 도우미입니다. 지금은 네이버 블로그를 돕고, 인스타·스레드 자동화를 준비 중입니다.',
-      '**글 자동 작성 → 네이버 임시저장**, **핫 키워드·숏텐츠로 주제 찾기**, **자료로 숏폼 영상 만들기**를 한 화면에서 합니다.',
+      '**글 자동 작성 → 네이버 임시저장**, **핫 키워드·숏텐츠로 주제 찾기**, **썰 숏폼 만들기**를 한 화면에서 합니다.',
       '처음 한 번만 순서대로 설정하면 됩니다. 언제든 ESC로 닫고, 홈의 **사용 안내**에서 다시 볼 수 있습니다.'
     ] },
     ...settingsSteps.map((s, i) => ({ ...s, tab: 'settings', title: `${i + 1}. ${s.title}` })),
@@ -50,26 +50,12 @@ export const TOURS = {
     ] },
     { target: 'nav', title: '메뉴 둘러보기', body: [
       '**블로그**: 주제 찾기(핫 키워드·숏텐츠) → 글 쓰기(한 편 작성 + 임시저장) → 글 목록. 체험단·댓글 답방도 여기.',
-      '**숏폼**: 만들기(맨 위에서 Claude = 원본 영상 편집 / ChatGPT = 썰·주제·내 자료·캐릭터) → 만든 영상에서 보고 올리기. 자동 만들기는 요즘 뜨는 영상·화제로 알아서 만듭니다.',
+      '**숏폼**: 썰 만들기 → 만든 영상에서 보고 올리기. (다른 숏폼은 새로 설계 중)',
       '맨 아래: 곧 나와요(준비 중인 자동화), 작업 로그, 설정.'
     ] },
     { title: '준비 끝', body: [
       '각 화면 제목 옆 **사용 안내**를 누르면 그 화면의 기능을 따로 안내합니다.',
       '코드를 업데이트했거나 화면이 이상하면 `start.cmd`를 다시 실행하세요. 서버를 껐다 켜고 새로 빌드합니다.'
-    ] }
-  ],
-  autoshorts: [
-    { title: '쇼츠 자동화', body: [
-      '맨 위에서 **Claude**(요즘 뜨는 원본 영상 편집) 또는 **ChatGPT**(요즘 화제로 썰·주제·캐릭터 새로 만들기)를 고르고 **지금 만들기**. 업로드는 직접 합니다.',
-      'Claude: 해외 분야는 원작자 채널만, 연예인 분야는 인증 채널만 씁니다. 한 번 쓴 영상은 다시 쓰지 않습니다. ChatGPT: 핫 키워드·숏텐츠에서 주제를 골라 겹치지 않게 만듭니다.',
-      '**YouTube API 키**(선택)를 넣으면 유튜브 공식 인기 차트에서 먼저 찾습니다. 없으면 이번 주 업로드 검색으로 찾습니다.'
-    ] }
-  ],
-  character: [
-    { title: '캐릭터 숏폼', body: [
-      '블로그 캐릭터가 나오는 짧은 영상을 만듭니다. 캐릭터 그림은 영상마다 새로 그리지 않고, **포즈 세트**를 한 번 만들어 계속 씁니다.',
-      '**1. 캐릭터 정하기**: 이름과 기준 그림(블로그 폴더 안 파일)을 저장합니다. 생김새 규칙 글이 있으면 설명 파일로 넣습니다.',
-      '**2. 포즈 세트**: 포즈 16개를 그린 뒤 하나씩 보고 **승인**하거나 **다시 그리기**를 누릅니다. 승인한 포즈만 영상에 나옵니다.'
     ] }
   ],
   auto: [
@@ -154,7 +140,7 @@ export const TOURS = {
     ] }
   ],
   shortlist: [
-    { target: 'shorts-list', title: '만든 영상', body: ['위 탭으로 종류를 거르고, **올릴 차례 / 전체**로 올린 것을 숨길 수 있습니다.', '편을 누르면 미리보기·제목·설명이 나옵니다. **제목 복사·설명 복사**로 붙여 넣어 직접 올린 뒤 **올렸어요**를 누르세요.', '**대본 고치기**로 자막·장면을 고치고 다시 렌더링할 수 있습니다.'] }
+    { target: 'shorts-list', title: '만든 영상', body: ['**올릴 차례 / 전체**로 올린 것을 숨길 수 있습니다.', '편을 누르면 미리보기·제목·설명이 나옵니다. **제목 복사·설명 복사**로 붙여 넣어 직접 올린 뒤 **올렸어요**를 누르세요.', '**대본 고치기**로 자막·장면을 고치고 다시 렌더링할 수 있습니다.'] }
   ],
   extract: [
     { target: 'extract-form', title: 'mp3·mp4 추출기', body: ['유튜브 주소(영상·쇼츠)를 넣고 **mp3**(소리만) 또는 **mp4**(영상)를 고른 뒤 **추출하기**.', '이 PC의 `data\\downloads`에 받아 둡니다. 내 영상이나 쓸 권한이 있는 영상만 받아 주세요.'] },
@@ -164,13 +150,7 @@ export const TOURS = {
     { title: '곧 나와요', body: ['글 자동화·인스타 자동화·스레드 자동화를 준비하고 있습니다. 카드를 누르면 완성됐을 때 모습을 미리 볼 수 있습니다.'] }
   ],
   shorts: [
-    { title: '숏폼 만들기', body: ['맨 위에서 AI를 고릅니다. **Claude**는 유튜브 원본 구간에 자막을 얹고(연예인 핫·해외 재밌는 영상), **ChatGPT**는 대본과 그림을 새로 만듭니다(썰·주제·내 자료·캐릭터).', '칸을 비워 두고 만들어도 됩니다 — 요즘 뜨는 영상·화제에서 골라 만듭니다. 꾸미기는 종류마다 정해져 있습니다. 다 만든 편은 **만든 영상**에서 봅니다.'] },
-    { target: 'shorts-topic', title: '주제 · 메모 · 자료', body: [
-      '주제나 자료 중 하나만 있어도 됩니다. 주제를 비우면 자료를 보고 정합니다.',
-      '사진·영상은 장면 배경으로, PDF는 핵심 페이지를 이미지로 뽑아 씁니다.',
-      '메모에 말투(예: "친구한테 말하듯", "열받는 말투")를 적으면 대본에 반영합니다.'
-    ] },
-    { target: 'shorts-fonts', title: '제목 글꼴', body: ['영상 내내 위에 고정되는 제목 2줄의 글꼴입니다. 카드의 예시가 실제 영상 모양과 같습니다.'] },
+    { title: '썰 만들기', body: ['썰 주제를 넣거나 더쿠·네이트판 등에서 읽은 글을 붙여 넣고, 말투·길이를 고른 뒤 **만들기 시작**. 칸을 비우면 요즘 화제에서 AI가 주제를 고릅니다.', '대본 → 장면마다 실사 사진 → 목소리·자막 영상까지 만듭니다. 다 만든 편은 **만든 영상**에서 봅니다.'] },
     { target: 'shorts-voice', title: '목소리 설정', body: [
       '**Edge**: 무료, 키 없음. 속삭임·화남 같은 감정은 높낮이·속도·음량으로 흉내 냅니다.',
       '**ElevenLabs**: API 키가 필요합니다. 감정을 실제로 연기합니다(기본 목소리 Adam). 무료 요금제는 상업적 이용이 안 되고 출처 표기가 필요합니다.',
@@ -207,13 +187,12 @@ export const TOURS = {
   settings: [
     accountsStep,
     ...settingsSteps,
-    { target: 'settings-save', title: '저장', body: ['숏폼 목소리는 **숏폼 만들기** 화면의 "목소리 설정"에서 정합니다.'] }
+    { target: 'settings-save', title: '저장', body: ['숏폼 목소리는 **썰 만들기** 화면의 "목소리 설정"에서 정합니다.'] }
   ]
 };
 TOURS.topics.push(...TOURS.shortents); // 주제 찾기 화면은 두 탭 안내를 이어서(없는 탭 요소는 가운데에 뜬다)
-TOURS.shorts.push(...TOURS.character);
 // 화면 → 그 화면 안내
-export const TOUR_OF_TAB = { visits: 'visits', auto: 'soon', insta: 'soon', threads: 'soon', soon: 'soon', extract: 'extract', shortlist: 'shortlist', topics: 'topics', home: 'home', reward: 'topics', shortents: 'topics', campaigns: 'campaigns', write: 'write', shorts: 'shorts', shortform: 'shorts', reel: 'shorts', clip: 'shorts', character: 'character', autoshorts: 'autoshorts', posts: 'posts', jobs: 'jobs', settings: 'settings' };
+export const TOUR_OF_TAB = { visits: 'visits', auto: 'soon', insta: 'soon', threads: 'soon', soon: 'soon', extract: 'extract', shortlist: 'shortlist', topics: 'topics', home: 'home', reward: 'topics', shortents: 'topics', campaigns: 'campaigns', write: 'write', ssul: 'shorts', shorts: 'shorts', shortform: 'shorts', reel: 'shorts', clip: 'shorts', character: 'shorts', autoshorts: 'shorts', posts: 'posts', jobs: 'jobs', settings: 'settings' };
 
 const GAP = 14, W = 400;
 export function Tour({ steps, onClose, go }) {

@@ -3,8 +3,7 @@ import { useCallback, useContext, useEffect, useRef, useState, useSyncExternalSt
 import { Tour, TOURS, TOUR_OF_TAB, TourContext } from './tour';
 import { DialogProvider, useDialog } from './dialog';
 import { createPortal } from 'react-dom';
-import { TITLE_STYLES, TITLE_FONTS, CLIP_STYLES, KIND_DEFAULTS } from '../title-styles.mjs';
-import { SHORT_KINDS, AI_GROUPS, aiOfKind, LENGTH_NAMES, lengthText, kindOf, uploadTitle, hashtagsOf } from '../shorts-kinds.mjs';
+import { LENGTH_NAMES, lengthText, uploadTitle, hashtagsOf } from '../shorts-kinds.mjs';
 import Campaigns from './campaigns';
 
 // 서버(server.mjs)는 x-bh 헤더가 없는 POST를 막는다 (다른 사이트발 요청 차단)
@@ -24,13 +23,14 @@ const Emoji = ({ name, size = 22 }) => <img className="emoji" src={`/emoji/${nam
 const MENU = [
   { group: null, items: [['home', '홈', 'chart']] },
   { group: '블로그', items: [['topics', '주제 찾기', 'fire'], ['write', '글 쓰기', 'memo'], ['posts', '글 목록', 'books'], ['campaigns', '체험단', 'news'], ['visits', '댓글 답방', 'check']] },
-  { group: '숏폼', items: [['shortform', '만들기', 'clapper'], ['autoshorts', '자동 만들기', 'rocket'], ['shortlist', '만든 영상', 'clapper']] },
+  { group: '숏폼', items: [['ssul', '썰 만들기', 'clapper'], ['shortlist', '만든 영상', 'clapper']] },
   { group: '도구', items: [['extract', 'mp3·mp4 추출기', 'clapper']] },
   { group: '', items: [['soon', '곧 나와요', 'sparkles'], ['jobs', '작업 로그', 'clipboard'], ['settings', '설정', 'gear']] }
 ];
 // 예전 메뉴 주소(알림·저장된 탭·투어) → 지금 화면
-const OLD_TAB = { reward: 'topics', shortents: 'topics', character: 'shortform', shorts: 'shortform', reel: 'shortform', clip: 'shortform', auto: 'soon', insta: 'soon', threads: 'soon' };
-const TYPE = { write: '글 생성', draft: '임시저장', discover: '수집·추천', scrape: '화면 읽기', shorts: '숏폼 생성', reel: '릴스·쇼츠 생성', render: '숏폼 렌더링', clip: '클립 숏폼', visit: '답방 준비', poses: '캐릭터 포즈', autoshorts: '쇼츠 자동화', character: '캐릭터 숏폼', extract: 'mp3·mp4 추출' };
+// 숏폼은 썰만 남김(2026-11-30, 나머지는 사용자가 다시 설계)
+const OLD_TAB = { reward: 'topics', shortents: 'topics', character: 'ssul', shorts: 'ssul', reel: 'ssul', clip: 'ssul', shortform: 'ssul', autoshorts: 'ssul', auto: 'soon', insta: 'soon', threads: 'soon' };
+const TYPE = { write: '글 생성', draft: '임시저장', discover: '수집·추천', scrape: '화면 읽기', reel: '썰 숏폼 생성', render: '숏폼 렌더링', visit: '답방 준비', extract: 'mp3·mp4 추출' };
 const STATUS = { running: ['hourglass', '진행 중'], done: ['check', '완료'], failed: ['cross', '실패'] };
 
 // 오래 걸리는 일(새로고침·로그인 창·세션 확인)은 다른 화면에 다녀와도 '진행 중'이 남아야 한다.
@@ -284,17 +284,13 @@ export default function Page() {
     soon: <Soon />,
     extract: <Extractor jobs={jobs} startJob={startJob} />,
     write: <Write draft={draft} setDraft={setDraft} engine={state?.config?.engine} startJob={startJob} categories={state?.categories || []} hasRules={state?.hasRules} naver={naverOf(state?.config)} rootOk={state?.rootOk} root={state?.root} go={go} />,
-    autoshorts: <AutoShorts jobs={jobs} startJob={startJob} go={go} config={state?.config} reload={loadState} />,
-    shortform: <ShortsHub config={state?.config} reload={loadState} startJob={startJob} jobs={jobs} go={go} />,
+    ssul: <SsulPage config={state?.config} reload={loadState} startJob={startJob} jobs={jobs} go={go} />,
     shortlist: <ShortList startJob={startJob} jobs={jobs} go={go} />,
     // 예전 메뉴 주소(알림·저장된 탭)는 지금 화면의 해당 탭으로
     reward: <Topics startJob={startJob} pickTopic={pickTopic} engine={state?.config?.engine} go={go} initialTab="hot" />,
     shortents: <Topics startJob={startJob} pickTopic={pickTopic} engine={state?.config?.engine} go={go} initialTab="shortents" />,
     auto: <Soon />, insta: <Soon />, threads: <Soon />,
-    character: <ShortsHub config={state?.config} reload={loadState} startJob={startJob} jobs={jobs} go={go} initialTab="character" />,
-    shorts: <ShortsHub config={state?.config} reload={loadState} startJob={startJob} jobs={jobs} go={go} initialTab="material" />,
-    reel: <ShortsHub config={state?.config} reload={loadState} startJob={startJob} jobs={jobs} go={go} initialTab="topic" />,
-    clip: <ShortsHub config={state?.config} reload={loadState} startJob={startJob} jobs={jobs} go={go} initialTab="celeb" />,
+    ...Object.fromEntries(['shortform', 'autoshorts', 'character', 'shorts', 'reel', 'clip'].map((id) => [id, <SsulPage key={id} config={state?.config} reload={loadState} startJob={startJob} jobs={jobs} go={go} />])),
     posts: <Posts posts={posts} startJob={startJob} categories={state?.categories || []} naver={naverOf(state?.config)} reload={() => { loadPosts().catch(() => {}); loadState().catch(() => {}); }} />,
     jobs: <Jobs jobs={jobs} reload={loadJobs} />,
     settings: state && <Settings config={state.config} sessions={state.accounts || {}} loggingIn={state.loggingIn} reload={loadState} />
@@ -775,49 +771,6 @@ function SsulForm({ config, reload, startJob }) {
   );
 }
 
-function Reel({ config, reload, startJob }) {
-  const [length, setLength] = useSticky('shorts-length-topic', 'normal');
-  const [topic, setTopic] = useState('');
-  const [narration, setNarration] = useState('');
-  const [style, setStyle] = useState('info');
-  const [interest, setInterest] = useState('');
-  const [suggestions, setSuggestions] = useState(null);
-  const [files, setFiles] = useState([]);
-  const [note, setNote] = useState('');
-  const recommend = async () => setSuggestions(await post('/api/reel/topics', { interest, style }));
-  const submit = async () => {
-    if (files.length > 8) throw new Error('이미지와 영상은 최대 8개까지 넣을 수 있습니다');
-    if (files.some((f) => !/\.(jpe?g|png|webp|gif|mp4|webm)$/i.test(f.name))) throw new Error('JPG, PNG, WEBP, GIF, MP4, WEBM 파일만 넣어 주세요');
-    const batch = Date.now().toString(36);
-    const paths = [];
-    for (const [i, file] of files.entries()) {
-      setNote(`올리는 중: ${file.name}`);
-      paths.push((await api(`/api/upload?batch=${batch}&name=${encodeURIComponent(`${i + 1}-${file.name}`)}`, { method: 'POST', body: file })).path);
-    }
-    setNote('');
-    await startJob({ type: 'reel', kind: 'topic', topic: topic.trim(), narration: narration.trim(), style, length, files: paths }, { stay: true });
-    setTopic(''); setNarration(''); setFiles([]);
-  };
-  return <>
-    <section className="panel">
-      <label className="field"><span>관심 분야로 주제 추천받기 (선택)</span><input value={interest} onChange={(e) => setInterest(e.target.value)} placeholder="예: 20대 취업, 직장 생활, 돈 관리" /></label>
-      <div className="row"><Action run={recommend} loading track="reel-topics">AI 주제 추천받기</Action><span className="muted">비워 두면 여러 분야에서 추천합니다.</span></div>
-      {suggestions && <div className="field" style={{ marginTop: 16 }}><span>추천 주제 · 누르면 아래 주제에 입력됩니다</span>
-        {suggestions.topics.map((item) => <button type="button" className="btn" style={{ textAlign: 'left', whiteSpace: 'normal', marginBottom: 6 }} key={item.topic} onClick={() => setTopic(item.topic)}><b>{item.topic}</b>{item.reason && <> · {item.reason}</>}</button>)}
-        <small>저장된 핫 키워드 기준 {suggestions.hotDate || '없음'} · 숏텐츠 수집 {suggestions.shortFetchedAt ? when(suggestions.shortFetchedAt) : '없음'}. AI가 제안한 주제입니다.</small>
-      </div>}
-      <label className="field"><span>영상 주제</span><input className="topic" value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="비워 두면 요즘 화제에서 조회수 잘 나올 주제를 골라 만듭니다" /></label>
-      <label className="field"><span>영상 형식</span><select value={style} onChange={(e) => setStyle(e.target.value)}><option value="info">정보 알려주기</option><option value="story">이야기 들려주기</option></select></label>
-      <label className="field"><span>직접 쓴 대본 (선택)</span><textarea value={narration} onChange={(e) => setNarration(e.target.value)} placeholder="비워 두면 주제에 맞춰 대본을 만듭니다" /><small>입력한 대본은 그대로 읽습니다.</small></label>
-      <div className="field"><span>직접 넣을 이미지·영상 (선택)</span><FilePick files={files} setFiles={setFiles} accept=".jpg,.jpeg,.png,.webp,.gif,.mp4,.webm" hint="이미지나 영상 최대 8개 · JPG, PNG, WEBP, GIF, MP4, WEBM" /><small>첨부한 순서대로 장면에 사용합니다. 첨부하지 않으면 Codex가 이미지를 만듭니다.</small></div>
-      <LengthPick kind="topic" value={length} onChange={setLength} />
-      <VoiceSettings config={config} reload={reload} />
-      <div className="note">{files.length ? '직접 넣은 이미지·영상을 사용합니다.' : 'Codex로 장면별 이미지를 생성합니다.'} 작업에 시간이 걸릴 수 있습니다.</div>
-      <div className="row" style={{ marginTop: 18 }}><Action primary big run={submit}>영상 만들기 시작</Action><span className="muted">{note}</span></div>
-    </section>
-  </>;
-}
-
 // 길이 고르기(짧게/보통/길게) — 탭마다 초 범위가 다르다(shorts-kinds.mjs)
 function LengthPick({ kind, value, onChange }) {
   return (
@@ -829,47 +782,22 @@ function LengthPick({ kind, value, onChange }) {
   );
 }
 
-// ① 연예인 핫(② 웃긴 영상도 같은 틀): 인물·화제 → 유튜브 원본 구간 → 훅 제목·자막 얹은 세로 영상
-function ClipForm({ startJob, kind = 'celeb' }) {
-  const viral = kind === 'viral';
-  const [form, setForm] = useState({ topic: '', notes: '', links: '', mute: false });
-  const [length, setLength] = useSticky(`shorts-length-${kind}`, 'normal');
-  const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }));
-  const submit = async () => {
-    const urls = linksOf(form.links);
-    if (urls.length > 3) throw new Error('영상 주소는 3개까지 넣을 수 있습니다');
-    // 꾸미기는 컨셉마다 하나로 고정(title-styles.mjs KIND_DEFAULTS, 2026-11-22) — 화면에서 고르지 않는다
-    await startJob({ type: 'clip', kind, length, topic: form.topic.trim(), notes: form.notes.trim(), urls, mute: form.mute }, { stay: true });
-    setForm((f) => ({ ...f, topic: '', notes: '', links: '' }));
-  };
-  return (
-    <section className="panel">
-      <label className="field"><span>{viral ? '분야·키워드' : '인물·화제'}</span><input className="topic" value={form.topic} onChange={set('topic')} placeholder={viral ? '비워 두면 요즘 뜨는 국내·해외 웃긴 영상을 골라 만듭니다 · 예: 강아지 반응, drummer funny moment' : '비워 두면 요즘 뜨는 무대·예능 영상을 골라 만듭니다 · 예: 미야오 안나 직캠'} />{viral ? <small>영어로 넣으면 해외 원본이 더 잘 나옵니다. 모음·재업로드·리액션 채널은 빼고 원작자 채널 영상만 고릅니다. 한국어 해설 목소리로 소개하고, 결정적 순간은 원본 소리로 보여 줍니다.</small> : <small>한 사람 화제면 예능·인터뷰·무대를 이야기 순서로 섞고, '관객 난입 레전드'처럼 주제를 넣으면 TOP 모음으로 만듭니다.</small>}</label>
-      <label className="field"><span>메모 (선택)</span><textarea value={form.notes} onChange={set('notes')} placeholder={viral ? '예: 마지막 반응 장면 위주로, 제목은 공감형으로' : "예: 표정 위주로, 'GO HARD' 무대만, 제목은 반전형으로"} /></label>
-      <label className="field"><span>원본 영상 주소 (선택, 3개까지)</span><textarea value={form.links} onChange={set('links')} placeholder={viral ? 'https://youtu.be/...  비워 두면 원작자 채널에서 찾습니다' : 'https://youtu.be/...  비워 두면 인증(공식) 채널에서 찾습니다'} /><small>남의 영상을 쓰므로 저작권 신고를 받을 수 있습니다. 공식 채널 영상을 짧게, 출처를 붙여 씁니다.</small></label>
-      <LengthPick kind={kind} value={length} onChange={setLength} />
-      <label className="row" style={{ marginBottom: 6 }}><input type="checkbox" checked={form.mute} onChange={set('mute')} /><span>원본 소리 끄기 <span className="muted">— 음악은 업로드할 때 유튜브에서 고릅니다(저작권 신고가 줄어듭니다)</span></span></label>
-      <div className="row" style={{ marginTop: 14 }}><Action primary big run={submit}>만들기 시작</Action><span className="muted">{form.topic.trim() || form.links.trim() ? '원본 받기·AI 구간 고르기·렌더링까지 몇 분 걸립니다.' : '빈 칸이면 조회수 순으로 요즘 뜨는 새 영상을 찾아 만듭니다(한 번 쓴 영상은 다시 안 씀).'}</span></div>
-    </section>
-  );
-}
-
-// 만든 숏폼 목록(모든 탭 공통): 편 목록 → 자동 제작 → 보고 올리기. kind가 있으면 그 탭 것만
+// 만든 숏폼 목록: 편 목록 → 보고 올리기
 const plainTitle = (s) => (s.script ? uploadTitle(s.script) : '');
 async function copyText(text) {
   try { await navigator.clipboard.writeText(text); } catch { throw new Error('복사하지 못했습니다. 글을 직접 선택해 복사해 주세요'); }
 }
-const jobKind = (j) => (j.type === 'clip' ? (j.input.kind === 'viral' ? 'viral' : 'celeb') : j.type === 'reel' ? (j.input.kind === 'ssul' ? 'ssul' : 'topic') : j.type === 'shorts' ? 'material' : j.type === 'character' ? 'character' : null);
-function ShortBoard({ startJob, jobs, kind }) {
+const isShortJob = (j) => j.type === 'reel';
+function ShortBoard({ startJob, jobs }) {
   const [shortList, load] = useApiData('/api/shorts');
   const [filter, setFilter] = useSticky('shorts-board-filter', 'todo');
   const [open, setOpen] = useState(null);
   const [editing, setEditing] = useState(false);
   const [ytUrl, setYtUrl] = useState('');
-  const doneCount = jobs.filter((j) => ['clip', 'reel', 'shorts', 'render', 'character'].includes(j.type) && j.status !== 'running').length;
+  const doneCount = jobs.filter((j) => ['reel', 'render'].includes(j.type) && j.status !== 'running').length;
   useEffect(() => { load(); }, [load, doneCount]);
-  const making = jobs.filter((j) => j.status === 'running' && jobKind(j) && (!kind || jobKind(j) === kind));
-  const all = (shortList || []).filter((s) => s.script && (!kind || kindOf(s.script) === kind));
+  const making = jobs.filter((j) => j.status === 'running' && isShortJob(j));
+  const all = (shortList || []).filter((s) => s.script);
   const list = filter === 'todo' ? all.filter((s) => !s.script.uploaded) : all;
   const cur = list.find((s) => s.dir === open) || list[0];
   useEffect(() => { setYtUrl(cur?.script?.uploaded?.url || ''); }, [cur?.dir, cur?.script?.uploaded?.url]);
@@ -917,7 +845,6 @@ function ShortBoard({ startJob, jobs, kind }) {
               <Action run={async () => setEditing(true)}>대본 고치기</Action>
               <Action run={() => openFolder(cur.dir)}>폴더</Action>
             </div>
-            {cur.video && sc.layout === 'clip' && <div className="field"><span>점검 그림 (1초 간격)</span><img className="clip-check" src={fileUrl('check', cur)} alt="완성본 1초 간격 장면 모음" /></div>}
           </div>
         </div>
       </div>}
@@ -926,50 +853,20 @@ function ShortBoard({ startJob, jobs, kind }) {
   );
 }
 
-// 숏폼 → 만들기: 종류 탭(① 연예인 핫 ② 웃긴 영상 ③ 주제·컨셉 ④ 내 사진·자료 ⑤ 캐릭터). 설계: docs/숏폼-통합-설계.md
-// 만든 편은 '만든 영상' 화면에서 본다. 여기엔 그 종류에서 지금 만드는 것만 짧게
-const HUB_TABS = [...AI_GROUPS.claude.kinds, ...AI_GROUPS.gpt.kinds].map((id) => [id, SHORT_KINDS[id]]);
-// 맨 위 AI 고르기(2026-11-22): Claude = 원본 영상 편집(①②), ChatGPT = 대본·그림 생성(썰·주제·내 자료·캐릭터). 고른 쪽 탭만 보인다
-function AiToggle({ value, onChange }) {
-  return (
-    <div className="ai-toggle" role="radiogroup" aria-label="AI 고르기">
-      {Object.entries(AI_GROUPS).map(([id, g]) => (
-        <button key={id} type="button" role="radio" aria-checked={value === id} className={value === id ? 'on' : ''} onClick={() => onChange(id)}>
-          <b>{g.name}</b><span>{g.desc}</span>
-        </button>
-      ))}
-    </div>
-  );
-}
-function ShortsHub({ config, reload, startJob, jobs, initialTab, go }) {
-  const [ai, setAi] = useSticky('shorts-ai', initialTab ? aiOfKind(initialTab) : 'claude');
-  const [tabs, setTabs] = useSticky('shorts-tab-by-ai', { claude: 'celeb', gpt: 'ssul' });
-  useEffect(() => { if (initialTab) { setAi(aiOfKind(initialTab)); setTabs((t) => ({ ...t, [aiOfKind(initialTab)]: initialTab })); } }, [initialTab]); // eslint-disable-line react-hooks/exhaustive-deps
-  const kinds = AI_GROUPS[ai]?.kinds || AI_GROUPS.claude.kinds;
-  const tab = kinds.includes(tabs[ai]) ? tabs[ai] : kinds[0];
-  const setTab = (id) => setTabs((t) => ({ ...t, [ai]: id }));
+// 숏폼 → 썰 만들기. 다른 숏폼(연예인·웃긴 영상·정보·내 자료·캐릭터·자동 만들기)은 2026-11-30 지움 — 사용자가 다시 설계
+function SsulPage({ config, reload, startJob, jobs, go }) {
   return (
     <>
-      <style>{fontFaces}</style>
-      <Head title="숏폼 만들기" desc="유튜브 쇼츠·인스타 릴스용 세로 영상(1080×1920)을 만듭니다. 올리기는 직접 합니다" />
-      <AiToggle value={ai} onChange={setAi} />
-      <div className="segment shorts-tabs" role="tablist" aria-label="숏폼 종류" style={{ marginBottom: 16 }}>
-        {kinds.map((id, i) => <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>{`${'①②③④⑤'[i]} ${SHORT_KINDS[id].name}`}</button>)}
-      </div>
-      {tab === 'celeb' && <ClipForm startJob={startJob} kind="celeb" />}
-      {tab === 'viral' && <ClipForm startJob={startJob} kind="viral" />}
-      {tab === 'ssul' && config && <SsulForm config={config} reload={reload} startJob={startJob} />}
-      {tab === 'topic' && config && <Reel config={config} reload={reload} startJob={startJob} />}
-      {tab === 'material' && config && <Shorts config={config} reload={reload} startJob={startJob} />}
-      {tab === 'character' && <Character jobs={jobs} startJob={startJob} go={go} embedded />}
-      <MakingNow jobs={jobs} kind={tab} go={go} />
+      <Head title="썰 만들기" desc="썰 숏폼(1080×1920)을 만듭니다. 올리기는 직접 합니다" />
+      {config && <SsulForm config={config} reload={reload} startJob={startJob} />}
+      <MakingNow jobs={jobs} go={go} />
     </>
   );
 }
 
-// 만들기 화면 아래: 이 종류에서 지금 만드는 것 + '만든 영상'으로 가는 길
-function MakingNow({ jobs, kind, go }) {
-  const making = jobs.filter((j) => j.status === 'running' && jobKind(j) === kind);
+// 만들기 화면 아래: 지금 만드는 것 + '만든 영상'으로 가는 길
+function MakingNow({ jobs, go }) {
+  const making = jobs.filter((j) => j.status === 'running' && isShortJob(j));
   return (
     <section className="panel making-now">
       <div className="row" style={{ justifyContent: 'space-between' }}>
@@ -980,107 +877,18 @@ function MakingNow({ jobs, kind, go }) {
   );
 }
 
-// 숏폼 → 만든 영상: 모든 종류의 편 목록 → 보고 올리기
+// 숏폼 → 만든 영상: 편 목록 → 보고 올리기
 function ShortList({ startJob, jobs }) {
-  const [kind, setKind] = useSticky('shortlist-kind', '');
   return (
     <>
-      <style>{fontFaces}</style>
       <Head title="만든 영상" desc="만든 숏폼을 보고, 제목·설명을 복사해 직접 올린 뒤 [올렸어요]를 누르세요" />
-      <div className="segment shorts-tabs" role="tablist" aria-label="종류" style={{ marginBottom: 16 }}>
-        {[['', { name: '전체' }], ...HUB_TABS].map(([id, k]) => <button key={id || 'all'} type="button" role="tab" aria-selected={kind === id} className={kind === id ? 'on' : ''} onClick={() => setKind(id)}>{k.name}</button>)}
-      </div>
-      <ShortBoard startJob={startJob} jobs={jobs} kind={kind || null} />
+      <ShortBoard startJob={startJob} jobs={jobs} />
     </>
   );
 }
 
 
 const VOICES = [['ko-KR-SunHiNeural', '선희 · 여'], ['ko-KR-InJoonNeural', '인준 · 남'], ['ko-KR-HyunsuMultilingualNeural', '현수 · 남']];
-// 글꼴 미리보기: 영상과 같은 제목 스타일(title-styles.mjs의 색·외곽선·띠·빛)
-const fontFaces = Object.keys(TITLE_FONTS).map((id) => `@font-face{font-family:"pv-${id}";src:url("/api/font?name=${id}")}`).join('');
-// 클립형(①②) 위 검은 띠 미리보기
-function ClipBandSample({ style, font }) {
-  const box = (bg) => (bg ? { background: bg, padding: '1px 8px 3px', borderRadius: 4 } : {});
-  const em = { fontStyle: 'normal', color: style.em };
-  if (style.layout === 'slim') {
-    const name = style.emMode === 'pill' ? { color: style.emc, background: style.embg, borderRadius: 999, padding: '0 7px 2px' } : { color: style.emc };
-    return (
-      <div className="fontsample clipband" style={{ fontFamily: `"pv-${font}"`, background: style.bg, borderBottom: '3px solid transparent', borderImage: `${style.line} 1`, gap: 2 }}>
-        <div style={{ font: '10px sans-serif', color: style.crc }}>● 출처 채널</div>
-        <div style={{ color: style.tc }}>이 얼굴로 별명이</div>
-        <div style={{ color: style.tc }}>왕발가락인 <em style={{ fontStyle: 'normal', ...name }}>{style.emMode === 'star' ? '✦' : ''}리브</em>..</div>
-      </div>
-    );
-  }
-  if (style.layout === 'sticker') return (
-    <div className="fontsample clipband" style={{ fontFamily: `"pv-${font}"`, background: style.bg, gap: 8 }}>
-      <div style={{ color: style.t1, fontSize: 15, fontFamily: 'inherit' }}>드럼 배틀 끝난 줄 알았는데</div>
-      <div><span style={{ color: style.t2, background: style.t2Box, padding: '1px 10px 3px', display: 'inline-block', transform: 'rotate(-2.5deg)', boxShadow: `4px 4px 0 ${style.shadow}` }}>밴드 난입함</span></div>
-    </div>
-  );
-  return (
-    <div className="fontsample clipband" style={{ fontFamily: `"pv-${font}"` }}>
-      <div><span style={{ color: style.t1, ...box(style.t1Box) }}>내향인이라면</span></div>
-      <div><span style={{ color: style.t2, ...box(style.t2Box) }}>피하고 싶은 <em style={em}>상황</em></span></div>
-    </div>
-  );
-}
-// 탭마다 글꼴 + 색 스타일 고르기. value = { font, clipStyle } (①②) 또는 { font, titleStyle } (③④)
-function LookPick({ kind, value, onChange }) {
-  const clip = kind === 'celeb' || kind === 'viral';
-  const set = (patch) => onChange({ ...value, ...patch });
-  // 글꼴·색 카드가 스무 장 가까이라 평소엔 접어 두고, 고른 것만 한 줄로 보여 준다
-  const styleName = clip ? CLIP_STYLES[value.clipStyle]?.name : value.titleStyle === 'auto' ? '자동' : TITLE_STYLES[value.titleStyle]?.name;
-  return (
-    <details className="voice look" data-tour="shorts-fonts">
-      <summary>꾸미기 <span className="muted">· 글꼴 {TITLE_FONTS[value.font]?.name || '기본'} · 제목 색 {styleName || '기본'}</span></summary>
-      <div className="field" style={{ marginTop: 12 }}><span>글꼴</span>
-        <div className="fontcards" role="radiogroup" aria-label="글꼴">
-          {Object.entries(TITLE_FONTS).map(([id, f]) => (
-            <button key={id} type="button" role="radio" aria-checked={value.font === id} className={`fontcard${value.font === id ? ' on' : ''}`} onClick={() => set({ font: id })}>
-              <div className="fontsample" style={{ fontFamily: `"pv-${id}"` }}><div>강릉 커피축제</div><div className="y">이번 주말</div></div>
-              <div className="fontname"><b>{f.name}</b> <span className="muted">{f.desc}</span></div>
-            </button>
-          ))}
-        </div>
-      </div>
-      <div className="field"><span>제목 색</span>
-        <div className="fontcards" role="radiogroup" aria-label="제목 색">
-          {clip ? Object.entries(CLIP_STYLES).map(([id, st]) => (
-            <button key={id} type="button" role="radio" aria-checked={value.clipStyle === id} className={`fontcard${value.clipStyle === id ? ' on' : ''}`} onClick={() => set({ clipStyle: id })}>
-              <ClipBandSample style={st} font={value.font} />
-              <div className="fontname"><b>{st.name}</b> <span className="muted">{st.desc}</span></div>
-            </button>
-          )) : <>
-            <button type="button" role="radio" aria-checked={value.titleStyle === 'auto'} className={`fontcard${value.titleStyle === 'auto' ? ' on' : ''}`} onClick={() => set({ titleStyle: 'auto' })}>
-              <div className="fontsample auto">자동</div>
-              <div className="fontname"><b>자동</b> <span className="muted">내용·분위기에 맞게 AI가 고름</span></div>
-            </button>
-            {Object.entries(TITLE_STYLES).map(([id, st]) => (
-              <button key={id} type="button" role="radio" aria-checked={value.titleStyle === id} className={`fontcard${value.titleStyle === id ? ' on' : ''}`} onClick={() => set({ titleStyle: id })}>
-                <TitleSample style={{ ...st, font: value.font }} />
-                <div className="fontname"><b>{st.name}</b> <span className="muted">{st.desc}</span></div>
-              </button>
-            ))}
-          </>}
-        </div>
-      </div>
-    </details>
-  );
-}
-function TitleSample({ style }) {
-  const line2 = { color: style.line2, WebkitTextStroke: `6px ${style.stroke}` };
-  if (style.line2Box) Object.assign(line2, { display: 'inline-block', marginTop: 4, padding: '0 10px 3px', borderRadius: 8, background: style.line2Box, border: `3px solid ${style.stroke}`, WebkitTextStroke: 0 });
-  if (style.glow) line2.textShadow = `0 0 8px ${style.glow}, 0 0 18px ${style.glow}`;
-  return (
-    <div className="fontsample" style={{ fontFamily: `"pv-${style.font}"` }}>
-      <div style={{ color: style.line1, WebkitTextStroke: `6px ${style.stroke}` }}>강릉 커피축제</div>
-      <div><span style={line2}>이번 주말</span></div>
-    </div>
-  );
-}
-
 function VoiceSettings({ config, reload }) {
   const [tts, setTts] = useState(config.tts || {});
   const [saved, setSaved] = useState('');
@@ -1162,43 +970,6 @@ function ShortDialog({ short, onClose, startJob }) {
       </div>
       </div>
     </dialog>
-  );
-}
-
-function Shorts({ config, reload, startJob }) {
-  const [length, setLength] = useSticky('shorts-length-material', 'normal');
-  const [form, setForm] = useState({ topic: '', notes: '' });
-  const [engine, setEngine] = useState(config.engine || 'codex');
-  const [note, setNote] = useState('');
-  const [files, setFiles] = useState([]);
-  const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
-
-  const submit = async () => {
-    if (!form.topic.trim() && !files.length) throw new Error('주제나 자료 중 하나는 있어야 합니다');
-    const paths = await uploadAll(files, setNote);
-    await startJob({ type: 'shorts', ...form, topic: form.topic.trim(), engine, length, files: paths }, { stay: true });
-    setForm((f) => ({ ...f, topic: '', notes: '' })); setFiles([]);
-  };
-
-  return (
-    <>
-      <section className="panel">
-        <div data-tour="shorts-topic">
-        <label className="field"><span>무엇에 대한 영상인가요?</span>
-          <input className="topic" value={form.topic} onChange={set('topic')} placeholder="비워 두면 자료를 보고 정합니다" />
-        </label>
-        <label className="field"><span>메모</span>
-          <textarea value={form.notes} onChange={set('notes')} placeholder="꼭 넣을 숫자, 말투(예: 친구한테 말하듯) 등" />
-        </label>
-        <div className="field"><span>자료</span><FilePick files={files} setFiles={setFiles} accept="image/*,video/*,.pdf" hint="사진·영상·PDF — 장면 배경과 내용으로 씁니다" /></div>
-        </div>
-        <LengthPick kind="material" value={length} onChange={setLength} />
-        <div className="field"><span>AI 엔진</span><Engine value={engine} onChange={setEngine} /></div>
-        <VoiceSettings config={config} reload={reload} />
-        <div className="row" style={{ marginTop: 18 }}><Action primary big run={submit}>숏폼 만들기 시작</Action><span className="muted">{note}</span></div>
-      </section>
-
-    </>
   );
 }
 
@@ -1317,7 +1088,7 @@ function Settings({ config, sessions, loggingIn, reload }) {
   const set = (key) => (e) => { setSaved(''); setForm((f) => ({ ...f, [key]: e.target.type === 'checkbox' ? e.target.checked : e.target.value })); };
   const save = async () => {
     const { blogRoot, engine, headless } = form;
-    await post('/api/config', { blogRoot, engine, clipEngine: form.clipEngine || 'claude', headless, codexEffort: form.codexEffort || '', videoCapture: Boolean(form.videoCapture), notify: form.notify !== false, shortentsIntervalMin: Number(form.shortentsIntervalMin ?? 30) || 0 });
+    await post('/api/config', { blogRoot, engine, headless, codexEffort: form.codexEffort || '', videoCapture: Boolean(form.videoCapture), notify: form.notify !== false, shortentsIntervalMin: Number(form.shortentsIntervalMin ?? 30) || 0 });
     setSaved('저장했습니다'); reload();
   };
   return (
@@ -1336,7 +1107,6 @@ function Settings({ config, sessions, loggingIn, reload }) {
       <section className="panel" data-tour="settings-ai">
         <h2 className="panel-title">AI</h2>
         <div className="field"><span>기본 엔진</span><Engine value={form.engine} onChange={(v) => { setSaved(''); setForm((f) => ({ ...f, engine: v })); }} /><small>글 생성·썰 숏폼·캐릭터 숏폼(그림 만들기는 codex만 됩니다)</small></div>
-        <div className="field"><span>클립 숏폼 엔진</span><Engine value={form.clipEngine || 'claude'} onChange={(v) => { setSaved(''); setForm((f) => ({ ...f, clipEngine: v })); }} /><small>연예인 영상·웃긴 영상·쇼츠 자동화에서 구간과 자막을 고를 때</small></div>
         <label className="field"><span>codex 생각 깊이</span>
           <select value={form.codexEffort || ''} onChange={set('codexEffort')}>
             <option value="">codex 설정 그대로</option>
@@ -1696,208 +1466,6 @@ function Visits() {
           </table>
         </section>
       )}
-    </>
-  );
-}
-
-// 쇼츠 자동화: 분야 고르고 '지금 만들기' → 요즘 뜨는 영상을 찾아 클립 숏폼으로. 업로드는 사람이(숏폼 메뉴의 목록에서 보고 올린다)
-function AutoShorts({ jobs, startJob, go, config, reload }) {
-  const dialog = useDialog();
-  const [info, load] = useApiData('/api/autoshorts');
-  const [cats, setCats] = useSticky('auto-cats', ['comedy', 'talkshow']);
-  const [per, setPer] = useSticky('auto-per', 1);
-  const [length, setLength] = useSticky('auto-length', 'normal');
-  const [ai, setAi] = useSticky('shorts-ai', 'claude');
-  const [gptKinds, setGptKinds] = useSticky('auto-gpt-kinds', ['ssul']);
-  const [key, setKey] = useState(null);
-  useEffect(() => { load(); }, [load]);
-  const running = jobs.find((j) => j.type === 'autoshorts' && j.status === 'running');
-  const recent = jobs.filter((j) => j.type === 'autoshorts').slice(0, 5);
-  const toggle = (id) => setCats((c) => (c.includes(id) ? c.filter((x) => x !== id) : [...c, id]));
-  const toggleGpt = (id) => setGptKinds((c) => (c.includes(id) ? c.filter((x) => x !== id) : [...c, id]));
-  const gpt = ai === 'gpt';
-  const count = gpt ? gptKinds.length : cats.length;
-  const run = async () => {
-    if (!count) throw new Error(gpt ? '종류를 하나 이상 골라 주세요' : '분야를 하나 이상 골라 주세요');
-    await startJob(gpt ? { type: 'autoshorts', ai: 'gpt', kinds: gptKinds, per, length } : { type: 'autoshorts', cats, per, length }, { stay: true });
-  };
-  const saveKey = async () => { await post('/api/config', { youtubeKey: (key ?? '').trim() }); setKey(null); await reload(); await load(); await dialog.alert(key?.trim() ? 'YouTube API 키를 저장했습니다' : 'YouTube API 키를 지웠습니다. 검색으로 찾습니다', '쇼츠 자동화'); };
-  const groups = [['celeb', '연예인 핫'], ['viral', '웃긴 영상']];
-  return (
-    <>
-      <Head title="자동 만들기" desc="고르고 '지금 만들기'를 누르면 요즘 뜨는 영상·화제를 찾아 숏폼을 만들어 둡니다. 다 만들면 '만든 영상'에서 보고 직접 올리면 됩니다" />
-      <AiToggle value={ai} onChange={setAi} />
-      <section className="panel">
-        {gpt && <div className="field"><span>만들 종류</span>
-          <div className="pickchips">
-            {[['ssul', '썰'], ['topic', '주제·정보'], ['character', '캐릭터']].map(([id, name]) => (
-              <button key={id} type="button" className={`pickchip${gptKinds.includes(id) ? ' on' : ''}`} aria-pressed={gptKinds.includes(id)} onClick={() => toggleGpt(id)}>{name}</button>
-            ))}
-          </div>
-          <small>핫 키워드·숏텐츠에 모아 둔 요즘 화제에서 조회수 잘 나올 주제를 AI가 골라, 겹치지 않게 차례로 만듭니다. 캐릭터는 포즈 승인이 끝나 있어야 합니다.</small>
-        </div>}
-        {!gpt && groups.map(([kind, label]) => (
-          <div className="field" key={kind}><span>{label}</span>
-            <div className="pickchips">
-              {Object.entries(info?.cats || {}).filter(([, c]) => c.kind === kind).map(([id, c]) => (
-                <button key={id} type="button" className={`pickchip${cats.includes(id) ? ' on' : ''}`} aria-pressed={cats.includes(id)} onClick={() => toggle(id)}>{c.name}</button>
-              ))}
-            </div>
-          </div>
-        ))}
-        <div className="grid2">
-          <label className="field"><span>{gpt ? '종류마다 몇 편' : '분야마다 몇 편'}</span>
-            <select value={per} onChange={(e) => setPer(Number(e.target.value))}>{[1, 2, 3].map((n) => <option key={n} value={n}>{n}편</option>)}</select>
-          </label>
-          <label className="field"><span>길이</span>
-            <select value={length} onChange={(e) => setLength(e.target.value)}><option value="short">짧게</option><option value="normal">보통</option><option value="long">길게</option></select>
-          </label>
-        </div>
-        <div className="row" style={{ gap: 10, alignItems: 'center' }}>
-          <Action primary big loading busy={Boolean(running)} run={run}>지금 만들기</Action>
-          <span className="muted">{running ? `만드는 중 — 완성 ${running.result?.made?.length || 0}편` : `골라 둔 ${gpt ? '종류' : '분야'} ${count}개 · 예상 ${count * per}편 (한 편에 ${gpt ? '10분 안팎' : '몇 분'}씩, 차례로 만듭니다)`}</span>
-        </div>
-      </section>
-      <section className="panel">
-        <h2 className="panel-title">최근 실행</h2>
-        {recent.length ? (
-          <ul className="plain">
-            {recent.map((j) => (
-              <li key={j.id}><Status status={j.status} /> {new Date(j.startedAt).toLocaleString('ko-KR')} · 완성 {j.result?.made?.length || 0}편{j.result?.failed?.length ? ` · 못 만듦 ${j.result.failed.length}` : ''}{j.error ? ` · ${j.error}` : ''}</li>
-            ))}
-          </ul>
-        ) : <p className="muted">아직 없습니다.</p>}
-        <div className="row" style={{ gap: 8, marginTop: 10 }}>
-          <button className="btn" onClick={() => go('shortlist')}>만든 영상 보기</button>
-          <button className="btn" onClick={() => go('jobs')}>작업 로그</button>
-        </div>
-      </section>
-      {!gpt && <section className="panel">
-        <h2 className="panel-title">찾는 곳</h2>
-        <p className="muted" style={{ marginTop: 0 }}>
-          {info?.hasKey ? 'YouTube API 키가 있어 유튜브 공식 인기 차트에서 먼저 찾고, 모자라면 이번 주 업로드 검색으로 채웁니다.' : 'API 키 없이 이번 주 업로드 검색(조회수 순)으로 찾습니다. 키를 넣으면 유튜브 공식 인기 차트도 씁니다(선택).'}
-          {' '}웃긴 영상(국내·해외)은 모음·재업로드·리액션 채널을 빼고, 연예인은 인증 채널만 씁니다. 한 번 쓴 영상은 다시 쓰지 않습니다{info ? ` (지금까지 ${info.used}개)` : ''}.
-        </p>
-        <label className="field"><span>YouTube API 키 (선택)</span>
-          <input type="password" value={key ?? (config?.youtubeKey ? '••••••••' : '')} onFocus={() => key === null && setKey('')} onChange={(e) => setKey(e.target.value)} placeholder="Google Cloud에서 받은 YouTube Data API v3 키" />
-          <small>이 PC의 config.json에만 저장됩니다. 비우고 저장하면 지웁니다</small>
-        </label>
-        <Action run={saveKey}>키 저장</Action>
-      </section>}
-    </>
-  );
-}
-
-// 캐릭터 숏폼 3. 영상 만들기: 주제 + 형식 + 길이 → 대본·배경·목소리·무대(작업 'character')
-function CharMake({ data, startJob, approved, top }) {
-  const [form, setForm] = useSticky('char-make', { topic: '', format: 'tuk', length: 'normal', notes: '' });
-  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
-  const ok = approved.includes('idle') && approved.length >= 4;
-  const fmt = data.formats?.[form.format];
-  const run = async () => {
-    await startJob({ type: 'character', topic: form.topic.trim(), format: form.format, length: form.length, notes: form.notes.trim() }, { stay: true });
-  };
-  return (
-    <section className="panel">
-      <h2 className="panel-title">{top ? '영상 만들기' : '3. 영상 만들기'}</h2>
-      {!ok ? <p className="muted">포즈를 4개 이상(기본 포함) 승인하면 열립니다.</p> : <>
-        <label className="field"><span>주제</span><input className="topic" value={form.topic} onChange={set('topic')} placeholder={`비워 두면 요즘 화제에서 골라 만듭니다${fmt?.example ? ` · 예: ${fmt.example}` : ''}`} /></label>
-        <div className="grid2">
-          <label className="field"><span>형식</span>
-            <select value={form.format} onChange={set('format')}>{Object.entries(data.formats || {}).map(([id, f]) => <option key={id} value={id}>{f.name}</option>)}</select>
-            <small>{fmt?.desc}</small>
-          </label>
-          <label className="field"><span>길이</span>
-            <select value={form.length} onChange={set('length')}><option value="short">짧게 (20~30초)</option><option value="normal">보통 (30~40초)</option><option value="long">길게 (40~55초)</option></select>
-          </label>
-        </div>
-        <label className="field"><span>요청사항 (선택)</span><input value={form.notes} onChange={set('notes')} placeholder="예: 마지막은 반전으로, 회사원 공감 위주" /></label>
-        <div className="row" style={{ gap: 10, alignItems: 'center' }}>
-          <Action primary big run={run}>만들기</Action>
-          <span className="muted">{data.name}가 남자 목소리로 말합니다. 대본·배경 그림·렌더까지 10분 안팎</span>
-        </div>
-      </>}
-    </section>
-  );
-}
-
-// 캐릭터 숏폼(docs/캐릭터-숏폼-설계.md). 1단계: 캐릭터 정하기 + 포즈 세트 만들기·검수. 영상 만들기는 포즈 승인 뒤 다음 단계에서 붙인다
-function Character({ jobs, startJob, go, embedded }) {
-  const dialog = useDialog();
-  const [data, load] = useApiData('/api/character');
-  const [form, setForm] = useState(null);
-  const running = jobs.find((j) => j.type === 'poses' && j.status === 'running');
-  useEffect(() => { load(); }, [load, running?.id, running?.result?.made?.length]);
-  useEffect(() => { if (data && !form) setForm({ name: data.name || '', ref: data.ref || '', notes: data.notes || '' }); }, [data, form]);
-  const head = (desc) => (embedded ? (desc ? <p className="muted">{desc}</p> : null) : <Head title="캐릭터 숏폼" desc={desc} />);
-  if (!data) return head('불러오는 중');
-  if (!data.root) return (<>{head()}<p className="note">작업 폴더가 없습니다. <a href="#" onClick={(e) => { e.preventDefault(); go('settings'); }}>설정</a>에서 블로그 작업 폴더를 정해 주세요.</p></>);
-  const img = (file, at) => `/api/image?path=${encodeURIComponent(file)}&t=${at || 0}`;
-  const poseFile = (id) => `${data.dir}\\poses\\${id}.png`;
-  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
-  const save = async () => { await post('/api/character', form); await load(); await dialog.alert('저장했습니다', '캐릭터'); };
-  const approve = async (id, on) => { await post('/api/character', { approve: { id, on } }); await load(); };
-  const make = async (ids) => { await startJob({ type: 'poses', ids }, { stay: true }); await load(); };
-  const made = Object.keys(data.poses || {});
-  const approved = made.filter((id) => data.poses[id].approved);
-  const missing = data.poseList.map(([id]) => id).filter((id) => !made.includes(id));
-  const ready = data.name && data.ref;
-  // 포즈를 갖춰 영상을 만들 수 있으면 '영상 만들기'를 맨 위에 두고, 캐릭터·포즈 관리는 접어 둔다
-  const canMake = Boolean(ready) && approved.includes('idle') && approved.length >= 4;
-  const intro = head("블로그 캐릭터가 나오는 짧은 영상('○○ 특' 같은 형식)을 만듭니다. 먼저 캐릭터 포즈 그림을 한 번 만들어 두고, 영상마다 그 그림을 다시 씁니다");
-  const setup = (
-    <>
-      <section className="panel">
-        <h2 className="panel-title">1. 캐릭터 정하기</h2>
-        <div className="grid2">
-          <div>
-            <label className="field"><span>이름</span><input value={form?.name || ''} onChange={set('name')} placeholder="예: 오덕이" /></label>
-            <label className="field"><span>기준 그림</span><input value={form?.ref || ''} onChange={set('ref')} placeholder="블로그 폴더 안 경로, 예: model\basic_oducki.png" /><small>캐릭터 생김새의 정답 그림. 포즈를 그릴 때 참고 그림으로 넣습니다</small></label>
-            <label className="field"><span>설명 파일 (선택)</span><input value={form?.notes || ''} onChange={set('notes')} placeholder="예: model\지식파일-오덕이-캐릭터.md" /><small>생김새 규칙을 적은 글. 있으면 그대로 지키게 합니다</small></label>
-            <Action primary run={save}>저장</Action>
-          </div>
-          <div className="charref">{data.ref ? <img src={img(`${data.root}\\${data.ref}`)} alt="기준 그림" /> : <span className="muted">기준 그림을 저장하면 여기 보입니다</span>}</div>
-        </div>
-      </section>
-      <section className="panel">
-        <h2 className="panel-title">2. 포즈 세트 <span className="muted" style={{ fontWeight: 400, fontSize: 14 }}>승인 {approved.length} / {data.poseList.length}</span></h2>
-        <p className="muted" style={{ marginTop: 0 }}>그림을 보고 괜찮으면 <b>승인</b>, 이상하면 <b>다시 그리기</b>. 승인한 포즈만 영상에 나옵니다. 4장에 몇 분씩 걸립니다.</p>
-        <div className="row" style={{ gap: 8, marginBottom: 14 }}>
-          {missing.length > 0 && <Action primary loading busy={Boolean(running)} run={() => (ready ? make(missing) : Promise.reject(new Error('캐릭터 이름과 기준 그림을 먼저 저장해 주세요')))}>{made.length ? `없는 포즈 ${missing.length}개 그리기` : `포즈 ${data.poseList.length}개 그리기`}</Action>}
-          {running && <span className="muted">그리는 중 — 완성된 것부터 아래에 나타납니다 ({running.result?.made?.length || 0}장 완성)</span>}
-        </div>
-        <div className="posegrid">
-          {data.poseList.map(([id, name]) => {
-            const p = data.poses[id];
-            return (
-              <div key={id} className={`posecard${p?.approved ? ' on' : ''}`}>
-                <div className="poseimg">{p ? <img src={img(poseFile(id), p.at)} alt={name} /> : <span className="muted">아직 없음</span>}</div>
-                <div className="posename"><b>{name}</b>{p?.approved && <span className="muted">· 승인됨</span>}</div>
-                {p && <div className="row" style={{ gap: 6 }}>
-                  <Action run={() => approve(id, !p.approved)}>{p.approved ? '승인 취소' : '승인'}</Action>
-                  <Action busy={Boolean(running)} run={() => make([id])}>다시 그리기</Action>
-                </div>}
-              </div>
-            );
-          })}
-        </div>
-      </section>
-    </>
-  );
-  return canMake ? (
-    <>
-      {intro}
-      <CharMake data={data} startJob={startJob} approved={approved} top />
-      <details className="voice look">
-        <summary>캐릭터·포즈 관리 <span className="muted">· {data.name} · 포즈 승인 {approved.length} / {data.poseList.length}</span></summary>
-        <div style={{ marginTop: 14 }}>{setup}</div>
-      </details>
-    </>
-  ) : (
-    <>
-      {intro}
-      {setup}
-      <CharMake data={data} startJob={startJob} approved={approved} />
     </>
   );
 }
