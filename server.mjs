@@ -27,6 +27,8 @@ import * as character from './character.mjs';
 import { renderCharacter } from './character-render.mjs';
 import { AUTO_CATS, trendingApi, pickFresh, weekSearchUrl, monthSearchUrl, yearSearchUrl } from './autoshorts.mjs';
 import { googleTrends, celebKeywords, celebPickPrompt, normalizeCelebPicks, isThemeTopic, themeQueriesPrompt } from './celebtrend.mjs';
+import * as autopost from './autopost.mjs';
+import * as products from './products.mjs';
 import { createReadStream } from 'node:fs';
 import { spawn } from 'node:child_process';
 
@@ -127,16 +129,16 @@ function startJob(type, input, work) {
 }
 
 // 끝난 작업을 Windows 알림으로 알린다 (설정에서 끌 수 있다). 누르면 작업 로그가 열린다
-const JOB_NAMES = { extract: 'mp3·mp4 추출', character: '캐릭터 숏폼', autoshorts: '쇼츠 자동화', write: '글 생성', draft: '임시저장', discover: '수집·추천', shorts: '숏폼 생성', reel: '릴스·쇼츠 생성', render: '숏폼 렌더링', clip: '클립 숏폼', visit: '답방 준비' };
+const JOB_NAMES = { extract: 'mp3·mp4 추출', character: '캐릭터 숏폼', autoshorts: '쇼츠 자동화', autopost: '글 자동화', products: '오늘의 상품', write: '글 생성', draft: '임시저장', discover: '수집·추천', shorts: '숏폼 생성', reel: '릴스·쇼츠 생성', render: '숏폼 렌더링', clip: '클립 숏폼', visit: '답방 준비' };
 function announce(job) {
   if (config.notify === false || !JOB_NAMES[job.type]) return;
   const what = job.input.topic || path.basename(job.input.postDir || job.input.dir || '') || '';
   const minutes = Math.max(1, Math.round((Date.parse(job.endedAt) - Date.parse(job.startedAt)) / 60000));
   const title = `${JOB_NAMES[job.type]} ${job.status === 'done' ? '완료' : '실패'}${what ? ` · ${what}` : ''}`;
   const body = job.status === 'done'
-    ? (job.type === 'discover' ? `추천 주제 ${job.result?.picks ?? 0}개 · ` : '') + `${minutes}분 걸림. 눌러서 결과 보기`
+    ? (job.type === 'discover' ? `추천 주제 ${job.result?.picks ?? 0}개 · ` : ['autopost', 'products'].includes(job.type) ? `임시저장 ${job.result?.made?.length ?? 0}편 · ` : '') + `${minutes}분 걸림. 눌러서 결과 보기`
     : String(job.error || '').slice(0, 120);
-  notify(title, body, `http://localhost:${config.port}/?tab=${job.type === 'discover' ? 'home' : 'jobs'}`);
+  notify(title, body, `http://localhost:${config.port}/?tab=${job.type === 'discover' ? 'home' : job.type === 'autopost' ? 'autoposts' : job.type === 'products' ? 'products' : 'jobs'}`);
 }
 
 const POST_RE = /^POST_DIR=(.+)$/m;
@@ -415,6 +417,24 @@ const usedIds = () => new Set(Object.keys(readJson('autoshorts.json', { used: {}
 // ChatGPT 자동 만들기에서 고를 수 있는 종류
 const GPT_AUTO = { ssul: '썰', topic: '주제·정보', character: '캐릭터' };
 
+// ---- 글 자동화: 스케줄·기록은 data/autopost.json (config가 아니라서 설정 화면이 오래된 값으로 덮어쓰지 못한다) ----
+// 읽고 고쳐 바로 저장하는 짧은 동기 구간에서만 쓴다(await를 사이에 끼우지 않는다)
+const loadAuto = () => ({ ...autopost.emptyStore(), ...readJson('autopost.json', {}) });
+const saveAuto = (a) => writeJson('autopost.json', a);
+const autoRunning = () => jobs.some((j) => j.type === 'autopost' && j.status === 'running');
+const addSkip = (a, s, why) => { a.skips = [{ at: new Date().toISOString(), id: s.id, time: s.time, why }, ...(a.skips || [])].slice(0, 20); console.log(`글 자동화 건너뜀 ${s.time}: ${why}`); };
+// 자동으로 쓴 글 표시(meta.json auto:true). 검증기는 필수 키만 보므로 키가 더 있어도 통과한다
+async function markAuto(dir) {
+  const meta = await readMeta(dir);
+  if (meta) await fs.writeFile(path.join(dir, 'meta.json'), JSON.stringify({ ...meta, auto: true }, null, 2));
+}
+function startAutopost(input) {
+  if (autoRunning()) throw new Error('글 자동화가 이미 돌고 있습니다');
+  const account = naverAccount(input.account || '');
+  needRoot(rootOf(account));
+  return startJob('autopost', { ...input, account: account.id }, jobTypes.autopost);
+}
+
 const jobTypes = {
   async extract(job, log) {
     const { url, format } = job.input;
@@ -548,6 +568,83 @@ const jobTypes = {
       }
     }
     if (!job.result.made.length) throw new Error('한 편도 만들지 못했습니다. 작업 로그를 확인하세요');
+    return job.result;
+  },
+  // 글 자동화: 핫 키워드·숏텐츠에서 AI가 주제를 골라 → 글 쓰기 → 임시저장을 한 편씩 차례로. 발행은 하지 않는다(사람이)
+  // 설계: docs/superpowers/specs/2026-12-01-글-자동화-design.md
+  async autopost(job, log) {
+    const { sources, categories = [], count = 1 } = job.input;
+    const account = naverAccount(job.input.account || '');
+    const root = needRoot(rootOf(account));
+    const engine = job.input.engine || config.engine;
+    const date = autopost.dateOf();
+    job.result = { made: [], failed: [] }; saveJobs();
+    // 한 편의 결과를 기록한다(하루 편 수·연속 실패). 연속 실패 한도에 닿아 오늘 멈추면 true
+    const record = (outcome) => {
+      const a = loadAuto(); const { stopped } = autopost.recordPost(a, date, account.id, outcome); saveAuto(a);
+      if (stopped) { log(`연속 ${autopost.FAIL_LIMIT}번 실패 — 오늘 스케줄을 멈춥니다(내일 0시에 풀림)`); if (config.notify !== false) notify('글 자동화 멈춤', `연속 ${autopost.FAIL_LIMIT}번 실패해서 오늘 스케줄을 멈췄습니다`, `http://localhost:${config.port}/?tab=autoposts`); }
+      return stopped;
+    };
+    if (!state.accounts[account.id]?.loggedIn) log('주의: 네이버 로그인이 확인되지 않았습니다 — 글은 쓰지만 임시저장이 실패할 수 있습니다');
+    let picks;
+    try {
+      // 후보를 최신으로. 핫 키워드는 6시간 안에 받은 것이면 그대로 쓴다(받을 때마다 브라우저가 열린다)
+      if (sources.includes('shortents')) await refreshShortents().catch((e) => log(`숏텐츠를 새로 받지 못함: ${e.message} — 저장된 것을 씁니다`));
+      if (sources.includes('hot') && defaultSession()?.loggedIn && Date.now() - (Date.parse(readJson('hotkeywords.json', {}).fetchedAt || 0) || 0) > HOT_EVERY) {
+        await refreshHot().catch((e) => log(`핫 키워드를 새로 받지 못함: ${e.message} — 저장된 것을 씁니다`));
+      }
+      const cands = autopost.candidates({ hot: readJson('hotkeywords.json', null), shortents: readJson('shortents.json', null) }, sources);
+      if (!cands.length) throw new Error('주제 후보가 없습니다. 핫 키워드(네이버 로그인 필요)나 숏텐츠가 비어 있습니다');
+      log(`후보 ${cands.length}개 (${sources.map((s) => autopost.SOURCES[s]).join('·')})`);
+      const posts = await listPosts(root);
+      const titles = posts.map((p) => p.title);
+      const known = categoriesOf(posts).filter((c) => c.id);
+      const a = loadAuto();
+      log(`${engine}로 주제 고르는 중`);
+      const raw = lastJson(await runAI(config, engine, autopost.pickPrompt({ cands, titles, avoid: a.picked, cats: categories.length ? known.filter((c) => categories.includes(c.id)) : known, count, hasRules: hasRules(root) }), { cwd: root, log: () => {} }));
+      picks = autopost.normalizePicks(raw, { cands, allowed: categories, known: known.map((c) => c.id), titles, avoid: a.picked, used: a.used, limit: count });
+      if (!picks.length) throw new Error('쓸 만한 주제를 고르지 못했습니다(이미 쓴 글과 겹치거나 AI 답이 맞지 않음)');
+    } catch (e) { record('failed'); throw e; }
+    for (const [i, pick] of picks.entries()) {
+      const a = loadAuto(); autopost.rememberPicks(a, [pick], date); saveAuto(a); // 실패해도 같은 후보를 또 고르지 않는다
+      log(`[${i + 1}/${picks.length}] ${pick.topic}${pick.why ? ` — ${pick.why}` : ''}`);
+      const notes = pick.source === 'hot'
+        ? `네이버 어드바이저 주제별 인기유입검색어 ${pick.label} — 이 검색어로 들어오는 사람이 찾는 내용을 정확히 담아라`
+        : `네이버 숏텐츠 [${pick.shortentsCategory}] 주제`;
+      const child = startJob('write', { topic: pick.topic, category: pick.category, notes, engine, files: [], draft: true, account: account.id, auto: true,
+        ...(pick.source === 'hot' ? { hotKeyword: pick.hotKeyword } : { shortentsId: pick.shortentsId, sourceUrl: pick.sourceUrl }) }, jobTypes.write);
+      await child.wait;
+      const postDir = child.result?.postDir && existsSync(child.result.postDir) ? child.result.postDir : '';
+      if (postDir) await markAuto(postDir).catch((e) => log(`  자동 표시를 못 남김: ${e.message}`));
+      const outcome = child.status === 'done' ? 'ok' : postDir ? 'half' : 'failed';
+      const row = { topic: pick.topic, job: child.id, ...(postDir ? { postDir } : {}), ...(child.error ? { why: child.error } : {}) };
+      (outcome === 'ok' ? job.result.made : job.result.failed).push(row); saveJobs();
+      log(`  ${outcome === 'ok' ? '임시저장까지 완료' : outcome === 'half' ? `글은 썼지만 임시저장 실패: ${child.error}` : `실패: ${child.error}`}`);
+      if (record(outcome)) break;
+    }
+    if (!job.result.made.length) throw new Error('임시저장까지 끝낸 글이 없습니다. 작업 로그를 확인하세요');
+    return job.result;
+  },
+  // 오늘의 상품: 쿠팡 링크 + 한줄 소감 줄을 차례로 write 작업으로 돌린다(앞 줄이 실패해도 다음 줄은 진행). 임시저장까지, 발행은 사람이
+  // 설계: docs/superpowers/specs/2026-12-01-오늘의상품-design.md
+  async products(job, log) {
+    const account = naverAccount(job.input.account || '');
+    needRoot(rootOf(account));
+    const engine = job.input.engine || config.engine;
+    const items = job.input.items;
+    job.result = { made: [], failed: [] }; saveJobs();
+    for (const [i, item] of items.entries()) {
+      log(`[${i + 1}/${items.length}] ${item.url}`);
+      // 쿠팡 링크는 links로 넘기지 않는다 — 서버의 화면 읽기는 쿠팡에서 Access Denied로 막혀 쓸모없는 글자만 들어간다. 글 쓰는 AI가 직접 열게 요청사항에 적는다
+      const child = startJob('write', { topic: products.productTopic(item), category: job.input.category || '', notes: products.productNotes(item), engine, files: item.files, draft: true, account: account.id, product: true }, jobTypes.write);
+      await child.wait;
+      const postDir = child.result?.postDir && existsSync(child.result.postDir) ? child.result.postDir : '';
+      const title = postDir ? (await readMeta(postDir))?.title || '' : '';
+      const row = { url: item.url, job: child.id, ...(title ? { title } : {}), ...(postDir ? { postDir } : {}), ...(child.error ? { why: child.error } : {}) };
+      (child.status === 'done' ? job.result.made : job.result.failed).push(row); saveJobs();
+      log(`  ${child.status === 'done' ? `임시저장까지 완료${title ? `: ${title}` : ''}` : postDir ? `글은 썼지만 임시저장 실패: ${child.error}` : `실패: ${child.error}`}`);
+    }
+    if (!job.result.made.length) throw new Error('임시저장까지 끝낸 글이 없습니다. 작업 로그를 확인하세요');
     return job.result;
   },
   // 캐릭터 숏폼 한 편: 대본(승인된 포즈만) → 배경 그림(codex 이미지) → 남자 목소리 + 무대 캡처
@@ -762,6 +859,9 @@ const jobTypes = {
     }
     log(`${engine} 실행 · 주제: ${job.input.topic}`);
     const output = await runAI(config, engine, writePrompt({ ...job.input, reviseDir: inPlace ? job.input.reviseDir : '', root, sourceText, linkTexts }), { cwd: root, log });
+    // 상품 정보를 못 읽었을 때처럼 AI가 글을 만들지 않고 이유만 돌려준 경우(FAIL: …) — 엉뚱한 새 폴더를 글로 착각하지 않게 바로 실패로 한다
+    const refusal = !POST_RE.test(output) && output.match(/^FAIL:\s*(.+)$/m);
+    if (refusal) throw new Error(refusal[1].trim());
     const postDir = output.match(POST_RE)?.[1]?.trim().replace(/^`|`$/g, '') || (inPlace ? job.input.reviseDir : await newestPostSince(since, root));
     if (!postDir || !existsSync(postDir)) throw new Error('게시물 폴더를 찾지 못했습니다');
     log(`게시물 폴더: ${postDir}`);
@@ -1195,6 +1295,50 @@ const routes = {
   },
   // 숏폼 제목 글꼴 미리보기용
   'GET /api/autoshorts': async () => ({ cats: AUTO_CATS, hasKey: Boolean(config.youtubeKey), used: Object.keys(readJson('autoshorts.json', { used: {} }).used).length }),
+  // 글 자동화: 스케줄 목록·오늘 편 수·최근 실행(작업 + 건너뜀). 계정마다 고를 수 있는 분류도 함께 준다
+  'GET /api/autoposts': async () => {
+    const a = loadAuto(); const date = autopost.dateOf();
+    const accounts = [];
+    for (const acc of naverAccounts()) {
+      const root = rootOf(acc);
+      accounts.push({ id: acc.id, name: acc.name, blogId: acc.blogId || '', loggedIn: Boolean(state.accounts[acc.id]?.loggedIn),
+        categories: rootOk(root) ? categoriesOf(await listPosts(root)).filter((c) => c.id).map(({ id, name }) => ({ id, name })) : [] });
+    }
+    const runs = jobs.filter((j) => j.type === 'autopost').slice(0, 10).map((j) => ({ kind: 'job', at: j.startedAt, id: j.id, status: j.status, manual: Boolean(j.input.manual), time: j.input.scheduleTime || '', made: j.result?.made || [], failed: j.result?.failed || [], error: j.error || '' }));
+    const skips = (a.skips || []).map((s) => ({ kind: 'skip', ...s }));
+    return {
+      schedules: a.schedules, dailyMax: a.dailyMax, date, stopped: autopost.isStopped(a, date), fails: a.fails, failLimit: autopost.FAIL_LIMIT,
+      counts: a.counts?.[date] || {}, running: autoRunning(), defaultAccount: defaultNaverOf()?.id || '', accounts,
+      recent: [...runs, ...skips].sort((x, y) => String(y.at).localeCompare(String(x.at))).slice(0, 12)
+    };
+  },
+  'POST /api/autoposts/save': async (req) => {
+    const raw = await jsonBody(req);
+    const a = loadAuto();
+    const old = a.schedules.find((s) => s.id === raw.id);
+    if (raw.id && !old) throw new Error('없는 스케줄입니다');
+    if (!old && a.schedules.length >= 20) throw new Error('스케줄은 20개까지 만들 수 있습니다');
+    if (raw.account) naverAccountOrNone(raw.account); // 지워진 계정이면 여기서 멈춘다
+    const next = autopost.normalizeSchedule(raw, old?.id);
+    a.schedules = old ? a.schedules.map((s) => (s.id === old.id ? next : s)) : [...a.schedules, next];
+    saveAuto(a);
+    return next;
+  },
+  'POST /api/autoposts/delete': async (req) => {
+    const { id } = await jsonBody(req); const a = loadAuto();
+    a.schedules = a.schedules.filter((s) => s.id !== id); saveAuto(a);
+    return { ok: true };
+  },
+  'POST /api/autoposts/max': async (req) => { const a = loadAuto(); a.dailyMax = autopost.clampDaily((await jsonBody(req)).dailyMax); saveAuto(a); return { dailyMax: a.dailyMax }; },
+  // 지금 실행: id가 있으면 그 스케줄 설정으로, 없으면 기본 계정·전 분류·두 출처·count편(1~5). 사람이 누른 실행은 하루 상한을 무시한다(오늘 편 수에는 센다)
+  'POST /api/autoposts/run': async (req) => {
+    const { id, count } = await jsonBody(req);
+    const s = id ? loadAuto().schedules.find((x) => x.id === id) : null;
+    if (id && !s) throw new Error('없는 스케줄입니다');
+    return startAutopost(s
+      ? { manual: true, scheduleId: s.id, scheduleTime: s.time, account: s.account, sources: s.sources, categories: s.categories, count: s.count }
+      : { manual: true, account: '', sources: Object.keys(autopost.SOURCES), categories: [], count: autopost.clampManual(count) });
+  },
   'GET /api/character': async () => {
     const root = curRoot();
     const base = { poseList: character.POSES, formats: character.CHAR_FORMATS };
@@ -1342,6 +1486,17 @@ const routes = {
     if (type === 'clip') {
       if (!Array.isArray(input.urls || []) || (input.urls || []).length > 3 || (input.urls || []).some((u) => !youtubeUrl(u))) throw new Error('영상 주소는 유튜브 주소로 3개까지 넣어 주세요');
     }
+    if (type === 'products') {
+      if (jobs.some((j) => j.type === 'products' && j.status === 'running')) throw new Error('오늘의 상품이 이미 돌고 있습니다. 끝난 뒤에 다시 시작하세요');
+      input.items = products.normalizeItems(input.items);
+      const root = needRoot(rootOf(naverAccountOrNone(input.account)));
+      // 캡처는 붙여넣기로 올린 파일(작업 폴더 tmp\contentpilot 안의 이미지)만 — AI가 읽는 경로라 그 밖은 막는다
+      const uploadRoot = await fs.realpath(path.join(root, 'tmp', 'contentpilot')).catch(() => '');
+      for (const item of input.items) for (const file of item.files) {
+        const real = await fs.realpath(file).catch(() => '');
+        if (!/\.(jpe?g|png|webp|gif)$/i.test(file) || !real || !uploadRoot || !inside(uploadRoot, real)) throw new Error('붙여넣은 캡처를 찾을 수 없습니다. 다시 붙여넣어 주세요');
+      }
+    }
     if (type === 'write') needRoot(rootOf(naverAccountOrNone(input.account)));
     if (['shorts', 'reel', 'render', 'discover', 'clip', 'poses', 'autoshorts', 'character'].includes(type)) needRoot();
     if (type === 'autoshorts' && jobs.some((j) => j.type === 'autoshorts' && j.status === 'running')) throw new Error('쇼츠 자동화가 이미 돌고 있습니다');
@@ -1465,3 +1620,27 @@ function collectCampaignsDue() {
 }
 setTimeout(collectCampaignsDue, 20_000).unref();
 setInterval(collectCampaignsDue, 60_000).unref();
+
+// 글 자동화 시계: 1분마다 시각이 된 스케줄을 확인한다. 서버가 꺼져 있던 시각은 따라잡지 않는다
+function autopostTick() {
+  const now = new Date();
+  const a = loadAuto();
+  const due = autopost.dueSchedules(a, now);
+  if (!due.length) return;
+  const date = autopost.dateOf(now);
+  const launches = [];
+  for (const { schedule: s, key } of due) {
+    autopost.markDone(a, key, date); // 이 시각은 한 번만
+    try {
+      const account = naverAccount(s.account);
+      const room = autopost.checkRoom(a, { date, account: account.id, max: a.dailyMax });
+      if (room.ok) launches.push({ s, input: { scheduleId: s.id, scheduleTime: s.time, account: account.id, sources: s.sources, categories: s.categories, count: Math.min(s.count, room.room) } });
+      else addSkip(a, s, room.why);
+    } catch (e) { addSkip(a, s, e.message); }
+  }
+  saveAuto(a); // 작업이 시작되면 자기 기록을 읽고 쓰므로, 시작하기 전에 저장해 둔다
+  for (const { s, input } of launches) {
+    try { startAutopost(input); } catch (e) { const b = loadAuto(); addSkip(b, s, e.message); saveAuto(b); }
+  }
+}
+setInterval(autopostTick, 60_000).unref();

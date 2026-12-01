@@ -23,14 +23,14 @@ const Emoji = ({ name, size = 22 }) => <img className="emoji" src={`/emoji/${nam
 // 메뉴는 하는 일(블로그 / 숏폼) 기준으로 묶는다(2026-11-20 사용자 결정). 맨 아래 묶음(group '')은 구분선 아래
 const MENU = [
   { group: null, items: [['home', '홈', 'chart']] },
-  { group: '블로그', items: [['topics', '주제 찾기', 'fire'], ['write', '글 쓰기', 'memo'], ['posts', '글 목록', 'books'], ['campaigns', '체험단', 'news'], ['visits', '댓글 답방', 'check']] },
+  { group: '블로그', items: [['topics', '주제 찾기', 'fire'], ['write', '글 쓰기', 'memo'], ['autoposts', '글 자동화', 'robot'], ['products', '오늘의 상품', 'camera'], ['posts', '글 목록', 'books'], ['campaigns', '체험단', 'news'], ['visits', '댓글 답방', 'check']] },
   { group: '숏폼', items: [['shortform', '만들기', 'clapper'], ['autoshorts', '자동 만들기', 'rocket'], ['shortlist', '만든 영상', 'clapper']] },
   { group: '도구', items: [['extract', 'mp3·mp4 추출기', 'clapper']] },
   { group: '', items: [['soon', '곧 나와요', 'sparkles'], ['jobs', '작업 로그', 'clipboard'], ['settings', '설정', 'gear']] }
 ];
 // 예전 메뉴 주소(알림·저장된 탭·투어) → 지금 화면
-const OLD_TAB = { reward: 'topics', shortents: 'topics', character: 'shortform', shorts: 'shortform', reel: 'shortform', clip: 'shortform', auto: 'soon', insta: 'soon', threads: 'soon' };
-const TYPE = { write: '글 생성', draft: '임시저장', discover: '수집·추천', scrape: '화면 읽기', shorts: '숏폼 생성', reel: '릴스·쇼츠 생성', render: '숏폼 렌더링', clip: '클립 숏폼', visit: '답방 준비', poses: '캐릭터 포즈', autoshorts: '쇼츠 자동화', character: '캐릭터 숏폼', extract: 'mp3·mp4 추출' };
+const OLD_TAB = { reward: 'topics', shortents: 'topics', character: 'shortform', shorts: 'shortform', reel: 'shortform', clip: 'shortform', auto: 'autoposts', insta: 'soon', threads: 'soon' };
+const TYPE = { write: '글 생성', draft: '임시저장', discover: '수집·추천', scrape: '화면 읽기', shorts: '숏폼 생성', reel: '릴스·쇼츠 생성', render: '숏폼 렌더링', clip: '클립 숏폼', visit: '답방 준비', poses: '캐릭터 포즈', autoshorts: '쇼츠 자동화', autopost: '글 자동화', products: '오늘의 상품', character: '캐릭터 숏폼', extract: 'mp3·mp4 추출' };
 const STATUS = { running: ['hourglass', '진행 중'], done: ['check', '완료'], failed: ['cross', '실패'] };
 
 // 오래 걸리는 일(새로고침·로그인 창·세션 확인)은 다른 화면에 다녀와도 '진행 중'이 남아야 한다.
@@ -284,13 +284,15 @@ export default function Page() {
     soon: <Soon />,
     extract: <Extractor jobs={jobs} startJob={startJob} />,
     write: <Write draft={draft} setDraft={setDraft} engine={state?.config?.engine} startJob={startJob} categories={state?.categories || []} hasRules={state?.hasRules} naver={naverOf(state?.config)} rootOk={state?.rootOk} root={state?.root} go={go} />,
+    autoposts: <AutoPosts jobs={jobs} go={go} />,
+    products: <Products jobs={jobs} naver={naverOf(state?.config)} categories={state?.categories || []} hasRules={state?.hasRules} rootOk={state?.rootOk} root={state?.root} engine={state?.config?.engine} startJob={startJob} go={go} />,
     autoshorts: <AutoShorts jobs={jobs} startJob={startJob} go={go} config={state?.config} reload={loadState} />,
     shortform: <ShortsHub config={state?.config} reload={loadState} startJob={startJob} jobs={jobs} go={go} />,
     shortlist: <ShortList startJob={startJob} jobs={jobs} go={go} />,
     // 예전 메뉴 주소(알림·저장된 탭)는 지금 화면의 해당 탭으로
     reward: <Topics startJob={startJob} pickTopic={pickTopic} engine={state?.config?.engine} go={go} initialTab="hot" />,
     shortents: <Topics startJob={startJob} pickTopic={pickTopic} engine={state?.config?.engine} go={go} initialTab="shortents" />,
-    auto: <Soon />, insta: <Soon />, threads: <Soon />,
+    auto: <AutoPosts jobs={jobs} go={go} />, insta: <Soon />, threads: <Soon />,
     character: <ShortsHub config={state?.config} reload={loadState} startJob={startJob} jobs={jobs} go={go} initialTab="character" />,
     shorts: <ShortsHub config={state?.config} reload={loadState} startJob={startJob} jobs={jobs} go={go} initialTab="material" />,
     reel: <ShortsHub config={state?.config} reload={loadState} startJob={startJob} jobs={jobs} go={go} initialTab="topic" />,
@@ -1546,11 +1548,6 @@ function HotKeywords({ startJob, pickTopic, engine, go, tabs }) {
 // ---- 자동화 메뉴(준비 중): 글 자동화·인스타 자동화·스레드 자동화 자리만 잡아 둔다 ----
 // 블록 5개가 하나씩 끼워지며 '이 기능이 돌아가면 이런 모습'을 보여 준다. 숫자는 예시
 const SPLASH = {
-  auto: { name: '글 자동화', hello: '자는 동안\n글이 쌓여요', emoji: 'robot',
-    pill: ['calendar', '다음 실행', '내일 오전 7:00', '예약됨'],
-    big: ['fire', '오늘 고른 주제', '핫 키워드 1위\n가을 캠핑 준비물', '3', '편', '오늘 만들 글'],
-    steps: ['지금 하는 일', '글 쓰는 중', ['주제 고르기', '글·이미지', '임시저장']],
-    stats: [['만든 글', '12', '편'], ['임시저장', '12', '편'], ['한 편에', '9', '분']] },
   insta: { name: '인스타 자동화', hello: '글 한 편이\n피드가 돼요', emoji: 'camera',
     pill: ['clapper', '새 릴스', '숏폼 1개 바꾸기 끝', '올리기'],
     big: ['books', '카드형 게시물', '가을 캠핑 준비물\n10장으로 정리', '10', '장', '카드 수'],
@@ -1788,6 +1785,254 @@ function AutoShorts({ jobs, startJob, go, config, reload }) {
   );
 }
 
+// 글 자동화: 핫 키워드·숏텐츠에서 AI가 주제를 골라 글 쓰기 → 임시저장까지. 발행은 사람이 한다.
+// 스케줄은 시각마다 계정·분류·출처·편 수를 따로 정한다. 프로그램이 켜져 있을 때만 돈다(꺼져 있던 시각은 건너뜀)
+const WEEK = ['일', '월', '화', '수', '목', '금', '토'];
+const SOURCE_NAMES = { hot: '핫 키워드', shortents: '숏텐츠' };
+const daysLabel = (days) => (days.length === 7 ? '매일' : days.join() === '1,2,3,4,5' ? '평일' : days.map((d) => WEEK[d]).join('·'));
+const blankSchedule = (account) => ({ time: '09:00', days: [0, 1, 2, 3, 4, 5, 6], account, categories: [], sources: ['hot', 'shortents'], count: 1, enabled: true });
+const toggleIn = (list, v) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
+
+function AutoPosts({ jobs, go }) {
+  const dialog = useDialog();
+  const [info, load] = useApiData('/api/autoposts');
+  const [form, setForm] = useState(null); // 편집 중인 스케줄(id 없으면 새 것)
+  const running = jobs.find((j) => j.type === 'autopost' && j.status === 'running');
+  useEffect(() => { load(); }, [load, Boolean(running)]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { const t = setInterval(load, 30_000); return () => clearInterval(t); }, [load]);
+  const accounts = info?.accounts || [];
+  const nameOf = (id) => accounts.find((a) => a.id === (id || info?.defaultAccount))?.name || '계정 없음';
+  const reload = () => load();
+  const [nowCount, setNowCount] = useSticky('autopost-now-count', 1);
+  const runNow = (id) => async () => { await post('/api/autoposts/run', id ? { id } : { count: nowCount }); await reload(); };
+  const save = async () => { await post('/api/autoposts/save', form); setForm(null); await reload(); };
+  const toggleOn = async (s) => { await post('/api/autoposts/save', { ...s, enabled: !s.enabled }); await reload(); };
+  const remove = async (s) => {
+    if (!(await dialog.confirm({ title: '스케줄을 지울까요?', message: `${s.time} · ${daysLabel(s.days)} 스케줄을 지웁니다. 이미 쓴 글은 그대로 둡니다.`, ok: '지우기', danger: true }))) return;
+    await post('/api/autoposts/delete', { id: s.id }); await reload();
+  };
+  const cats = accounts.find((a) => a.id === (form?.account || info?.defaultAccount))?.categories || [];
+  const todayLines = accounts.filter((a) => info?.counts?.[a.id]).map((a) => `${a.name} ${info.counts[a.id]}편`);
+  return (
+    <>
+      <Head title="글 자동화" desc="핫 키워드·숏텐츠에서 AI가 주제를 골라 글을 쓰고 임시저장까지 해 둡니다. 발행은 직접 하세요" />
+      <section className="panel" data-tour="autopost-now">
+        <div className="row" style={{ gap: 10, alignItems: 'center' }}>
+          <select aria-label="몇 편" value={nowCount} onChange={(e) => setNowCount(Number(e.target.value))} disabled={Boolean(running)}>{[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}편</option>)}</select>
+          <Action primary big loading busy={Boolean(running)} run={runNow('')}>지금 자동으로 쓰기</Action>
+          <span className="muted">{running ? `쓰는 중 — 임시저장 ${running.result?.made?.length || 0}/${running.input?.count || 1}편 (한 편에 12분쯤, 차례로 씁니다)` : `기본 계정 · 모든 분류 · 핫 키워드와 숏텐츠에서 ${nowCount}편 (주제가 겹치지 않게 차례로)`}</span>
+        </div>
+        {info?.stopped && <p className="warn-line" style={{ marginBottom: 0 }}>연속 {info.failLimit}번 실패해서 오늘 스케줄은 멈췄습니다. 내일 0시에 풀립니다. 원인은 작업 로그에서 확인하세요.</p>}
+        {todayLines.length > 0 && <p className="muted" style={{ marginBottom: 0 }}>오늘 쓴 글: {todayLines.join(' · ')} (하루 상한 {info.dailyMax}편)</p>}
+      </section>
+      <section className="panel" data-tour="autopost-schedules">
+        <h2 className="panel-title">스케줄
+          <span className="tools">
+            <label className="muted" style={{ fontSize: 13 }}>하루 상한{' '}
+              <select value={info?.dailyMax || 2} onChange={async (e) => { await post('/api/autoposts/max', { dailyMax: Number(e.target.value) }); await reload(); }}>
+                {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}편</option>)}
+              </select>
+            </label>
+            <button className="btn" onClick={() => setForm(blankSchedule(info?.defaultAccount || ''))} disabled={!accounts.length}>스케줄 추가</button>
+          </span>
+        </h2>
+        {!accounts.length && info && <p className="muted">네이버 계정이 없습니다. 설정 → 계정 관리에서 먼저 추가하세요.</p>}
+        {info && accounts.length > 0 && !info.schedules.length && !form && <p className="muted">등록한 스케줄이 없습니다. 추가하면 정해진 시각에 자동으로 글을 씁니다(이 프로그램이 켜져 있을 때만).</p>}
+        <ul className="plain">
+          {(info?.schedules || []).map((s) => (
+            <li key={s.id} className={`ap-row${s.enabled ? '' : ' off'}`}>
+              <div className="grow">
+                <b>{s.time}</b> · {daysLabel(s.days)} · {nameOf(s.account)}
+                <div className="muted" style={{ fontSize: 13 }}>분류 {s.categories.length ? s.categories.join('·') : '전체'} · {s.sources.map((x) => SOURCE_NAMES[x]).join('·')} · {s.count}편</div>
+              </div>
+              <Action run={runNow(s.id)} busy={Boolean(running)}>지금 실행</Action>
+              <button className="btn" onClick={() => setForm({ ...s })}>수정</button>
+              <button className="btn" onClick={() => toggleOn(s)}>{s.enabled ? '끄기' : '켜기'}</button>
+              <button className="btn danger" onClick={() => remove(s)}>삭제</button>
+            </li>
+          ))}
+        </ul>
+        {form && (
+          <div className="ap-form">
+            <h3 className="panel-title" style={{ fontSize: 15 }}>{form.id ? '스케줄 수정' : '새 스케줄'}</h3>
+            <div className="grid2">
+              <label className="field"><span>시각</span><input type="time" value={form.time} onChange={(e) => setForm({ ...form, time: e.target.value })} /></label>
+              <label className="field"><span>네이버 계정</span>
+                <select value={form.account} onChange={(e) => setForm({ ...form, account: e.target.value, categories: [] })}>
+                  <option value="">기본 계정 ({nameOf('')})</option>
+                  {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}{a.blogId ? ` (${a.blogId})` : ''}</option>)}
+                </select>
+              </label>
+            </div>
+            <div className="field"><span>요일</span>
+              <div className="pickchips">
+                {WEEK.map((w, d) => <button key={d} type="button" className={`pickchip${form.days.includes(d) ? ' on' : ''}`} aria-pressed={form.days.includes(d)} onClick={() => setForm({ ...form, days: toggleIn(form.days, d).sort() })}>{w}</button>)}
+              </div>
+            </div>
+            <div className="field"><span>주제 출처</span>
+              <div className="pickchips">
+                {Object.entries(SOURCE_NAMES).map(([id, name]) => <button key={id} type="button" className={`pickchip${form.sources.includes(id) ? ' on' : ''}`} aria-pressed={form.sources.includes(id)} onClick={() => setForm({ ...form, sources: toggleIn(form.sources, id) })}>{name}</button>)}
+              </div>
+            </div>
+            <div className="field"><span>분류 (고르지 않으면 전체)</span>
+              <div className="pickchips">
+                {cats.length ? cats.map((c) => <button key={c.id} type="button" className={`pickchip${form.categories.includes(c.id) ? ' on' : ''}`} aria-pressed={form.categories.includes(c.id)} onClick={() => setForm({ ...form, categories: toggleIn(form.categories, c.id) })}>{c.name}</button>) : <span className="muted">이 계정 작업 폴더에서 찾은 분류가 없습니다</span>}
+              </div>
+              <small>AI는 고른 분류 안에서만 주제를 정합니다</small>
+            </div>
+            <label className="field" style={{ maxWidth: 200 }}><span>한 번에 몇 편</span>
+              <select value={form.count} onChange={(e) => setForm({ ...form, count: Number(e.target.value) })}>{[1, 2, 3].map((n) => <option key={n} value={n}>{n}편</option>)}</select>
+            </label>
+            <div className="row" style={{ gap: 8 }}>
+              <Action primary run={save}>저장</Action>
+              <button className="btn" onClick={() => setForm(null)}>취소</button>
+            </div>
+          </div>
+        )}
+      </section>
+      <section className="panel" data-tour="autopost-recent">
+        <h2 className="panel-title">최근 실행</h2>
+        {info?.recent?.length ? (
+          <ul className="plain">
+            {info.recent.map((r) => (
+              <li key={`${r.kind}-${r.at}-${r.id || ''}`}>
+                {r.kind === 'skip'
+                  ? <><span className="pill soon">건너뜀</span> {new Date(r.at).toLocaleString('ko-KR')} · {r.time} 스케줄 · {r.why}</>
+                  : <><Status status={r.status} /> {new Date(r.at).toLocaleString('ko-KR')}{r.manual ? ' · 직접 실행' : r.time ? ` · ${r.time} 스케줄` : ''}
+                    {r.made.map((m) => <span key={m.job}> · <a className="plain-link" href={`/api/postfile/${b64url(m.postDir)}/`} target="_blank" rel="noreferrer" title="글 미리보기">{m.topic}</a></span>)}
+                    {r.failed.map((f) => <span key={f.job} className="muted"> · 실패: {f.topic}{f.postDir ? ' (글은 있음)' : ''}</span>)}
+                    {r.error && <span className="muted"> · {r.error}</span>}</>}
+              </li>
+            ))}
+          </ul>
+        ) : <p className="muted">아직 없습니다.</p>}
+        <div className="row" style={{ gap: 8, marginTop: 10 }}>
+          <button className="btn" onClick={() => go('posts')}>글 목록 보기</button>
+          <button className="btn" onClick={() => go('jobs')}>작업 로그</button>
+        </div>
+      </section>
+    </>
+  );
+}
+
+// 오늘의 상품: 쿠팡 링크 + 한줄 소감(+붙여넣은 캡처)만 넣으면 상품 후기 글을 쓰고 임시저장까지. 줄을 여러 개 넣으면 차례로.
+// 서버 화면 읽기는 쿠팡이 막아서, 상품 정보는 글 쓰는 AI가 링크를 열어 확인하고 못 열면 붙여넣은 캡처로 보충한다
+const SHOT_MAX = 4, ROW_MAX = 10;
+let productRowsStore = null; // 메뉴를 옮겨도 입력한 줄이 남게 화면 밖에 둔다
+const blankRow = () => ({ id: Math.random().toString(36).slice(2, 8), url: '', note: '', option: '', tried: false, shots: [] });
+const shotExt = (f) => ({ 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' }[f.type] || 'png');
+
+function Shot({ file, onRemove }) {
+  const [src, setSrc] = useState('');
+  useEffect(() => { const u = URL.createObjectURL(file); setSrc(u); return () => URL.revokeObjectURL(u); }, [file]);
+  return (
+    <span className="pd-shot"><img src={src} alt="붙여넣은 캡처" /><button type="button" aria-label="캡처 빼기" onClick={onRemove}>×</button></span>
+  );
+}
+
+function Products({ jobs, naver, categories, hasRules, rootOk, root, engine: defaultEngine, startJob, go }) {
+  const dialog = useDialog();
+  const [rows, setRowsState] = useState(() => productRowsStore || [blankRow()]);
+  const setRows = (next) => setRowsState((old) => { const v = typeof next === 'function' ? next(old) : next; productRowsStore = v; return v; });
+  const [engine, setEngine] = useState(defaultEngine || 'codex');
+  const [cat, setCat] = useState('');
+  const [acct, setAcct] = useState('');
+  useEffect(() => { if (defaultEngine) setEngine(defaultEngine); }, [defaultEngine]);
+  const account = acct || naver.def?.id || '';
+  const folder = useFolder(account, account === (naver.def?.id || ''), { categories, rootOk, hasRules, root });
+  const last = jobs.find((j) => j.type === 'products');
+  const running = last?.status === 'running';
+  const lastUrls = (last?.input?.items || []).map((i) => i.url);
+  const patch = (id, change) => setRows((rs) => rs.map((r) => (r.id === id ? { ...r, ...change } : r)));
+  const addShots = (id, list) => {
+    const imgs = [...list].filter((f) => f.type.startsWith('image/'));
+    if (imgs.length) setRows((rs) => rs.map((r) => (r.id === id ? { ...r, shots: [...r.shots, ...imgs].slice(0, SHOT_MAX) } : r)));
+    return imgs.length > 0;
+  };
+  // 줄마다 진행 상태: 지금 도는 작업의 결과에서 같은 링크를 찾는다
+  const stateOf = (row) => {
+    if (!last || !lastUrls.includes(row.url.trim())) return null;
+    const made = (last.result?.made || []).find((m) => m.url === row.url.trim());
+    const failed = (last.result?.failed || []).find((m) => m.url === row.url.trim());
+    if (made) return { text: '완료', cls: 'done', dir: made.postDir, title: made.title };
+    if (failed) return { text: failed.postDir ? '글은 썼지만 임시저장 실패' : '실패', cls: 'failed', dir: failed.postDir, title: failed.title, why: failed.why };
+    if (!running) return null;
+    const idx = lastUrls.indexOf(row.url.trim());
+    return idx === (last.result?.made?.length || 0) + (last.result?.failed?.length || 0) ? { text: '쓰는 중', cls: 'running' } : { text: '대기', cls: 'wait' };
+  };
+  const submit = async () => {
+    const filled = rows.filter((r) => r.url.trim() || r.note.trim() || r.shots.length);
+    if (!filled.length) throw new Error('쿠팡 링크를 넣어 주세요');
+    const items = [];
+    for (const [i, r] of filled.entries()) {
+      const files = [];
+      const batch = `${Date.now().toString(36)}${i}`;
+      for (const [n, f] of r.shots.entries()) {
+        files.push((await api(`/api/upload?batch=${batch}&account=${encodeURIComponent(account)}&name=${encodeURIComponent(`${i + 1}-${n + 1}-capture.${shotExt(f)}`)}`, { method: 'POST', body: f })).path);
+      }
+      items.push({ url: r.url.trim(), note: r.note, option: r.option, tried: r.tried, files });
+    }
+    await startJob({ type: 'products', items, engine, account, category: cat }, { stay: true });
+  };
+  const clearAll = async () => {
+    if (rows.some((r) => r.url || r.note || r.shots.length) && !(await dialog.confirm({ title: '입력한 목록을 비울까요?', message: '붙여넣은 캡처와 소감이 모두 지워집니다. 이미 쓴 글은 그대로 둡니다.', ok: '비우기', danger: true }))) return;
+    setRows([blankRow()]);
+  };
+  return (
+    <>
+      <Head title="오늘의 상품" desc="쿠팡 링크와 한줄 소감만 넣으면 상품 정보 확인, 착용샷, 글, 임시저장까지 해 둡니다. 발행은 직접 하세요" />
+      {folder.rootOk === false && <p className="note" style={{ marginBottom: 18 }}>이 계정의 작업 폴더가 지정되지 않았거나 없어 글을 쓸 수 없습니다. <a href="#" onClick={(e) => { e.preventDefault(); go('settings'); }}>설정</a>에서 지정하세요.</p>}
+      <section className="panel" data-tour="products-options">
+        <div className="grid2">
+          <label className="field"><span>분류</span>
+            <select value={cat} onChange={(e) => setCat(e.target.value)} disabled={running}>
+              <option value="">규칙에 따라 자동</option>{(folder.categories || []).filter((c) => c.id).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </label>
+          <div className="field"><span>AI 엔진</span><Engine value={engine} onChange={setEngine} /></div>
+        </div>
+        {naver.list.length > 1 && <div className="field"><span>네이버 계정</span><AccountPick list={naver.list} value={account} onChange={(id) => { setAcct(id); setCat(''); }} /></div>}
+      </section>
+      {rows.map((r, i) => {
+        const st = stateOf(r);
+        return (
+          <section className="panel pd-row" key={r.id} data-tour={i === 0 ? 'products-row' : undefined}>
+            <h2 className="panel-title">상품 {i + 1}
+              {st && <span className={`status ${st.cls}`} style={{ marginLeft: 8 }}>{st.text}</span>}
+              <span className="tools">{rows.length > 1 && <button className="btn" disabled={running} onClick={() => setRows((rs) => rs.filter((x) => x.id !== r.id))}>이 줄 빼기</button>}</span>
+            </h2>
+            <div className="grid2">
+              <label className="field"><span>쿠팡 링크</span><input value={r.url} disabled={running} onChange={(e) => patch(r.id, { url: e.target.value })} placeholder="https://link.coupang.com/a/…" /></label>
+              <label className="field"><span>옵션 (선택)</span><input value={r.option} disabled={running} onChange={(e) => patch(r.id, { option: e.target.value })} placeholder="예: 네이비 / M" /></label>
+            </div>
+            <label className="field"><span>한줄 소감</span><input value={r.note} maxLength={300} disabled={running} onChange={(e) => patch(r.id, { note: e.target.value })} placeholder="예: 네이비가 생각보다 차분하고 기본템이랑 잘 맞아요" /></label>
+            <label className="pd-check"><input type="checkbox" checked={r.tried} disabled={running} onChange={(e) => patch(r.id, { tried: e.target.checked })} /> 직접 써 봤어요<small> — 체크하면 소감을 제 경험으로 씁니다. 안 하면 후기에서 본 반응 정도로만 쓰고 직접 입어 본 것처럼 쓰지 않습니다</small></label>
+            <div className="field"><span>상품·후기 캡처 (선택)</span>
+              <div className="pd-paste" tabIndex={0} role="group" aria-label="캡처 붙여넣기" onPaste={(e) => { if (!running && addShots(r.id, e.clipboardData.files)) e.preventDefault(); }}
+                onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); if (!running) addShots(r.id, e.dataTransfer.files); }}>
+                {r.shots.length ? r.shots.map((f, n) => <Shot key={`${f.name}-${f.size}-${n}`} file={f} onRemove={() => !running && patch(r.id, { shots: r.shots.filter((x) => x !== f) })} />) : null}
+                <span className="muted">{r.shots.length >= SHOT_MAX ? `최대 ${SHOT_MAX}장` : '여기를 누르고 Ctrl+V로 캡처를 붙여넣으세요 (끌어다 놓기도 됩니다)'}</span>
+              </div>
+              <small>링크를 AI가 못 열 때 상품 정보를 읽는 용도입니다. 다른 구매자의 후기 화면은 글에 싣지 않고 참고만 합니다</small>
+            </div>
+            {st?.dir && <p className="muted" style={{ marginBottom: 0 }}><a className="plain-link" href={`/api/postfile/${b64url(st.dir)}/`} target="_blank" rel="noreferrer">{st.title || '글 미리보기'}</a></p>}
+            {st?.why && <p className="warn-line">{st.why}</p>}
+          </section>
+        );
+      })}
+      <section className="panel" data-tour="products-run">
+        <div className="row" style={{ gap: 10, alignItems: 'center' }}>
+          <button className="btn" disabled={running || rows.length >= ROW_MAX} onClick={() => setRows((rs) => [...rs, blankRow()])}>상품 추가</button>
+          <Action primary big loading busy={running} run={submit}>모두 생성 → 임시저장</Action>
+          <button className="btn" disabled={running} onClick={clearAll}>목록 비우기</button>
+        </div>
+        <p className="muted" style={{ marginBottom: 0 }}>{running ? `쓰는 중 — ${last.result?.made?.length || 0}/${lastUrls.length}편 임시저장 (한 편에 12분쯤, 차례로 씁니다)` : `줄마다 한 편씩 차례로 씁니다(최대 ${ROW_MAX}줄). 쿠팡 같은 외부 링크 글은 3편 중 1편 정도만 넣으라는 블로그 운영 기준이 있으니 한꺼번에 많이 만들기 전에 확인하세요.`}</p>
+        {last && !running && <div className="row" style={{ gap: 8, marginTop: 10 }}><button className="btn" onClick={() => go('jobs')}>작업 로그</button></div>}
+      </section>
+    </>
+  );
+}
+
 // 캐릭터 숏폼 3. 영상 만들기: 주제 + 형식 + 길이 → 대본·배경·목소리·무대(작업 'character')
 function CharMake({ data, startJob, approved, top }) {
   const [form, setForm] = useSticky('char-make', { topic: '', format: 'tuk', length: 'normal', notes: '' });
@@ -1985,7 +2230,6 @@ function Extractor({ jobs, startJob }) {
 
 // 곧 나와요: 준비 중인 자동화 셋을 한 화면에. 카드를 누르면 '돌아가면 이런 모습' 미리보기
 const SOON = [
-  ['auto', '글 자동화', '정해진 시간마다 숏텐츠·핫 키워드에서 좋은 주제를 골라 글까지 자동으로 만듭니다. 지금은 주제 찾기의 "바로 쓰기"로 한 편씩 만들 수 있습니다.'],
   ['insta', '인스타 자동화', '만든 글·숏폼을 인스타그램 게시물·릴스로 바꿔 올립니다.'],
   ['threads', '스레드 자동화', '만든 글을 스레드(Threads)에 맞는 짧은 글로 바꿔 올립니다.']
 ];

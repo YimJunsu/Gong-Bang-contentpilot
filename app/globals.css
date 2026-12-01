@@ -518,6 +518,19 @@ dialog.modal.retry { width: min(620px, 94vw); }
 .pickchip { padding: 8px 16px; border: 2px solid var(--line); border-radius: 99px; background: var(--paper); font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
 .pickchip.on { border-color: var(--green); background: var(--green-soft); }
 ul.plain { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+/* 글 자동화 스케줄 줄·편집 칸 */
+.ap-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); }
+.ap-row .grow { flex: 1 1 220px; min-width: 0; }
+.ap-row.off { opacity: .55; }
+.ap-form { margin-top: 16px; padding: 16px; border: 1px solid var(--line); border-radius: 12px; }
+/* 오늘의 상품: 상품 줄·캡처 붙여넣기 칸 */
+.pd-check { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; font-weight: 700; font-size: 14px; }
+.pd-check small { color: var(--muted); font-weight: 400; font-size: 12.5px; }
+.pd-paste { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 84px; padding: 10px; border: 2px dashed var(--line); border-radius: 12px; background: var(--paper); cursor: text; }
+.pd-paste:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; border-color: var(--green); }
+.pd-shot { position: relative; display: inline-block; }
+.pd-shot img { display: block; width: 72px; height: 72px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); }
+.pd-shot button { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: var(--ink, #222); color: #fff; font-size: 13px; line-height: 20px; cursor: pointer; }
 
 /* 2026-11-20 메뉴 정리: 블로그 / 숏폼 묶음, 맨 아래 묶음은 구분선 아래 */
 .nav-foot { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
