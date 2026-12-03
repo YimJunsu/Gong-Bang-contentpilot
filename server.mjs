@@ -430,10 +430,10 @@ async function markAuto(dir) {
   const meta = await readMeta(dir);
   if (meta) await fs.writeFile(path.join(dir, 'meta.json'), JSON.stringify({ ...meta, auto: true }, null, 2));
 }
-// ---- 롱폼(10분 안팎 가로 영상): 고정 주인공은 작업 폴더의 _longform\hero(hero.json + ref.png), 영상은 shorts\롱폼\<날짜>-<제목> ----
+// ---- 롱폼(10분 안팎 가로 영상): 고정 주인공은 공방 프로젝트의 assets/longform/hero, 영상은 output/롱폼/<날짜>-<제목> ----
 // 설계: docs/superpowers/specs/2026-12-03-롱폼-design.md
-const LONGFORM = () => path.join(SHORTS(), '롱폼');
-const heroDir = () => path.join(curRoot(), '_longform', 'hero');
+const LONGFORM = () => path.join(HERE, 'output', '롱폼');
+const heroDir = () => path.join(HERE, 'assets', 'longform', 'hero');
 async function readHero() {
   const meta = await fs.readFile(path.join(heroDir(), 'hero.json'), 'utf8').then(parseJson).catch(() => null);
   const refFile = path.join(heroDir(), 'ref.png');
@@ -641,7 +641,6 @@ const jobTypes = {
   },
   // 롱폼: 주제(비우면 AI가) → 뼈대 → 대본(챕터별 말투 검수) → 장면 → 그림 → 음성 → 영상. 실패하면 같은 폴더로 이어서 만들 수 있다(input.dir)
   async longform(job, log) {
-    needRoot();
     const hero = await readHero();
     if (!hero) throw new Error('고정 주인공이 없습니다. 롱폼 화면에서 먼저 주인공을 등록하세요');
     const lc = config.longform || {};
@@ -1325,10 +1324,10 @@ const routes = {
     if (!insideRoot(file) || !IMAGE_TYPES[ext]) return send(res, 403, { error: 'forbidden' });
     send(res, 200, await fs.readFile(file), IMAGE_TYPES[ext]);
   },
-  // 탐색기로 글·숏폼 폴더 열기 (블로그 폴더 안만)
+  // 탐색기로 글·숏폼 경로 또는 공방 롱폼 결과 폴더 열기
   'POST /api/open': async (req) => {
     const target = path.resolve(JSON.parse(await body(req)).path || '');
-    if (!insideRoot(target) || !existsSync(target)) throw new Error('블로그 폴더 안의 경로만 열 수 있습니다');
+    if ((!insideRoot(target) && !inLongform(target)) || !existsSync(target)) throw new Error('블로그 폴더 안의 경로나 공방 롱폼 결과 폴더만 열 수 있습니다');
     spawn('explorer.exe', [target], { detached: true, stdio: 'ignore' }).unref();
     return { ok: true };
   },
@@ -1350,7 +1349,7 @@ const routes = {
     const lc = config.longform || {};
     const runs = jobs.filter((j) => j.type === 'longform').slice(0, 8).map((j) => ({ id: j.id, at: j.startedAt, status: j.status, error: j.error || '', count: j.input.count || 1, result: j.result || null }));
     return {
-      hasRoot: rootOk(curRoot()), hero: hero && { name: hero.name, persona: hero.persona || '', look: hero.look || '', updatedAt: hero.updatedAt || '' },
+      outputDir: LONGFORM(), hero: hero && { name: hero.name, persona: hero.persona || '', look: hero.look || '', updatedAt: hero.updatedAt || '' },
       lengths: Object.fromEntries(['short', 'normal', 'long'].map((k) => [k, { name: lf.LENGTHS[k].name, minutes: lf.LENGTHS[k].minutes, chars: lf.LENGTHS[k].chars, scenes: lf.LENGTHS[k].scenes }])),
       topics: lf.TOPICS, voices: Object.entries(lf.VOICES).map(([id, v]) => ({ id, name: v.name, desc: v.desc })),
       ttsVoice: lc.voice || 'ko-KR-InJoonNeural', running: longformRunning(), runs
@@ -1369,10 +1368,10 @@ const routes = {
     if (!cleanName || cleanName.length > 20) throw new Error('주인공 이름은 1~20자로 적어 주세요');
     if (String(persona).length > 200 || String(look).length > 600) throw new Error('성격은 200자, 외형(영어)은 600자까지입니다');
     if (!String(look).trim()) throw new Error('외형을 영어로 적어 주세요(그림을 그릴 때 매번 이 설명을 씁니다)');
-    const root = needRoot();
     const dir = heroDir();
     await fs.mkdir(dir, { recursive: true });
     if (refPath) {
+      const root = needRoot();
       const uploadRoot = await fs.realpath(path.join(root, 'tmp', 'contentpilot')).catch(() => '');
       const real = await fs.realpath(refPath).catch(() => '');
       if (!/\.(jpe?g|png|webp)$/i.test(refPath) || !real || !uploadRoot || !inside(uploadRoot, real)) throw new Error('올린 기준 그림을 찾을 수 없습니다. 다시 올려 주세요');
@@ -1623,7 +1622,6 @@ const routes = {
     }
     if (type === 'longform') {
       if (longformRunning()) throw new Error('롱폼을 이미 만드는 중입니다. 끝난 뒤에 다시 시작하세요');
-      needRoot();
       if (!(await readHero())) throw new Error('고정 주인공이 없습니다. 롱폼 화면에서 먼저 주인공을 등록하세요');
       if (input.dir && !(inLongform(input.dir) && existsSync(path.join(input.dir, 'input.json')))) throw new Error('이어서 만들 롱폼 폴더를 찾을 수 없습니다');
       if (String(input.topic || '').length > 200 || String(input.memo || '').length > 300) throw new Error('주제는 200자, 말투 메모는 300자까지입니다');
@@ -1737,7 +1735,12 @@ const server = http.createServer(async (req, res) => {
       }
       if (['shorts', 'clip'].includes(job.type) && dir && inShorts(dir) && existsSync(dir)) input = { ...job.input, dir };
       // 롱폼 '다시 하기' = 처음부터가 아니라 같은 폴더에서 이어서(끝난 단계는 건너뜀)
-      if (job.type === 'longform' && job.result?.dir && inLongform(job.result.dir)) input = { ...job.input, dir: job.result.dir };
+      if (job.type === 'longform' && dir) {
+        // 이전 블로그 폴더에서 공방 output으로 옮긴 영상도 같은 폴더 이름으로 이어서 만든다.
+        const target = inLongform(dir) ? dir : path.join(LONGFORM(), path.basename(dir));
+        if (!inLongform(target) || !existsSync(path.join(target, 'input.json'))) throw new Error('이어서 만들 롱폼 폴더를 찾을 수 없습니다');
+        input = { ...job.input, dir: target };
+      }
       const again = mode === 'render' && dir ? startJob('render', { dir }, jobTypes.render) : startJob(job.type, input, jobTypes[job.type]);
       return send(res, 200, again);
     }

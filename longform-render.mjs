@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import ffmpegPath from 'ffmpeg-static';
 import { chromium } from 'playwright-core';
 import { buildAss, sceneFile } from './longform.mjs';
+import { joinScenes } from './video.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FONTS = path.join(HERE, 'assets', 'fonts');
@@ -68,13 +69,22 @@ export async function renderSceneClip(dir, { index, seconds: voiceSeconds, cues,
   return path.join(dir, 'clips', `${name}.mp4`);
 }
 
-// BGM: 나레이션 아래로 깔고 끝에서 페이드아웃. 영상은 그대로 복사하고 소리만 다시 만든다
+// BGM: 곡별 음량을 맞추고 나레이션에 반응해 줄인다. 합친 뒤 기존 2패스 음량 맞춤을 다시 적용한다.
 export async function mixBgm(dir, input, bgmFile, { db = -20, seconds, out, log }) {
   const fadeAt = Math.max(0, seconds - 3);
+  const work = path.join(dir, 'build', 'bgm');
+  await fs.mkdir(work, { recursive: true });
+  const mixed = path.join(work, 'mixed.mp4');
+  const filter = [
+    '[0:a]asplit=2[voice][sidechain]',
+    `[1:a]loudnorm=I=-14:TP=-2:LRA=7,aresample=44100,volume=${db}dB,afade=t=in:d=0.8,afade=t=out:st=${fadeAt.toFixed(2)}:d=3[music]`,
+    '[music][sidechain]sidechaincompress=threshold=0.025:ratio=6:attack=35:release=450:makeup=1[ducked]',
+    '[voice][ducked]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.84:level=false[a]'
+  ].join(';');
   await run(['-i', path.relative(dir, input), '-stream_loop', '-1', '-i', bgmFile,
-    '-filter_complex', `[1:a]volume=${db}dB,afade=t=out:st=${fadeAt.toFixed(2)}:d=3[b];[0:a][b]amix=inputs=2:duration=first:normalize=0[a]`,
-    '-map', '0:v', '-map', '[a]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-ar', '44100', '-movflags', '+faststart', path.relative(dir, out)], { cwd: dir, log });
-  return out;
+    '-filter_complex', filter, '-t', seconds.toFixed(3),
+    '-map', '0:v', '-map', '[a]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-ar', '44100', path.relative(dir, mixed)], { cwd: dir, log });
+  return joinScenes([mixed], work, out, log);
 }
 
 // 썸네일: 가장 센 장면 그림 + 빨간 배지 + 노란 큰 글씨 두 줄(코드로 합성, 글자는 이미지 모델에 맡기지 않는다). 1280x720

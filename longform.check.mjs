@@ -1,4 +1,9 @@
 import assert from 'node:assert/strict';
+import * as lf from './longform.mjs';
+import { composeChapter, runLongform } from './longform-run.mjs';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import {
   LENGTHS, lengthKey, VOICES, voiceKey, charCount, splitSentences, endingOf, numberCount, rhythm, toneReport,
   topicPrompt, outlinePrompt, chapterPrompt, fixPrompt, polishPrompt, scenesPrompt, metaPrompt, NATURAL_RULES,
@@ -123,4 +128,61 @@ assert.ok(desc.includes('0:00 A') && desc.includes('1:03 B') && desc.includes(DI
 assert.equal(progressText({ stage: 'images', done: 3, total: 40 }), '그림 3/40');
 assert.equal(emptyStatus().stage, 'topic');
 
+// 현실 풍자 + 의외의 사실: 출처 없는 상식을 대본에 끼워 넣지 않고 챕터별로 배분한다.
+assert.equal(typeof lf.validateResearch, 'function', '사실 자료를 검증하는 함수가 있어야 한다');
+const research = lf.validateResearch({ insights: [
+  { fact: '조건을 바꿨을 때 관측 결과도 달라졌다.', connection: '바박이가 조건을 확인하지 않은 순간', source: { title: '시험용 원문', url: 'https://example.org/paper', quote: '조건 A와 조건 B의 관측 결과가 달랐다.' } },
+  { fact: '출처 없는 통계', connection: '반전' },
+  { fact: '허용하지 않는 주소', connection: '반전', source: { title: 'x', url: 'javascript:alert(1)', quote: '설명' } }
+] });
+assert.equal(research.insights.length, 1);
+assert.equal(research.insights[0].id, 'insight-1');
+assert.deepEqual(lf.validateResearch(null), { insights: [] });
+const informed = validateOutline({ ...outline, music: 'dry', chapters: outline.chapters.map((c) => ({ ...c, insight_ids: ['insight-1', 'invented'] })) }, 2, research.insights);
+assert.deepEqual(informed.chapters.map((c) => c.insight_ids), [['insight-1'], []], '같은 사실을 두 챕터에서 반복하지 않는다');
+assert.equal(informed.insights.length, 1);
+const informedFirst = chapterPrompt({ outline: informed, index: 0, hero, voice: 'calm' });
+assert.ok(informedFirst.includes('조건을 바꿨을 때') && informedFirst.includes('https://example.org/paper'));
+assert.ok(!chapterPrompt({ outline: informed, index: 1, hero, voice: 'calm' }).includes('조건을 바꿨을 때'));
+assert.ok(lf.researchPrompt({topic:'조건을 확인하지 않은 바박이'}).includes('직접 열어'));
+assert.ok(topicPrompt({ chip: 'side' }).includes('현실 풍자'));
+assert.ok(informedFirst.includes('건조한 한마디'));
+const badOutro = toneReport(`${GOOD} 남은 굿즈를 어떻게 처분할지 댓글을 남겨 달라고 했다.`, 'calm', {needOutro:true});
+assert.ok(badOutro.problems.some((p) => /간접화법/.test(p)), '아웃트로를 이야기 속 대사로 바꾸면 검수에서 잡는다');
+const sourced = descriptionText({summary:'요약', insights: research.insights});
+assert.ok(sourced.includes('참고 자료') && sourced.includes('https://example.org/paper'));
+assert.ok(descriptionText({musicCredit:'시험 곡 · 시험 저작자'}).includes('배경음악\n시험 곡 · 시험 저작자'));
+const propPrompt = imagePrompt({image_prompt:'packing toy robots',characters:['바박이'],emotion:'deadpan',camera:'wide'}, hero);
+assert.ok(propPrompt.includes('not merchandise depicting') && propPrompt.includes('understated'));
+const spaced = GOOD.replace(' ', '  \n\t');
+const composed = await composeChapter({ask: async () => ({text:spaced, summary:'요약', facts:[]}), lf, outline, index:0, voice:'calm', hero});
+assert.equal(composed.text, GOOD, '대본의 공백·줄바꿈을 정리해야 한다');
+
+// 실제 러너의 조사→뼈대→대본 저장과 이어서 만들기. 외부 AI·그림·음성 호출은 하지 않는다.
+for (const withSources of [true, false]) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'babaki-research-'));
+  const prompts = [];
+  try {
+    const ctx = {
+      dir, input:{topic:'시험 이야기',length:'mini',voice:'calm'}, hero, config:{}, log:()=>{}, lastJson:JSON.parse,
+      runAI: async (_config,_engine,prompt) => {
+        prompts.push(prompt);
+        if (prompt.includes('현실 풍자 영상의 소재 조사')) return JSON.stringify(withSources ? research : {insights:[]});
+        if (prompt.includes('뼈대를 짠다')) return JSON.stringify(informed);
+        return JSON.stringify({text:`${GOOD} 비슷한 경험이 있다면 댓글로 이야기를 남겨 주길 바란다.`,summary:'요약',facts:[]});
+      },
+      progress: (status) => { if (status.stage === 'scenes') throw new Error('검사: 장면 생성 전에 중단'); }
+    };
+    await assert.rejects(runLongform(ctx), /검사: 장면 생성 전에 중단/);
+    const savedResearch = JSON.parse(await fs.readFile(path.join(dir,'research.json'),'utf8'));
+    const savedOutline = JSON.parse(await fs.readFile(path.join(dir,'outline.json'),'utf8'));
+    assert.equal(savedResearch.insights.length, withSources ? 1 : 0);
+    assert.equal(savedOutline.insights.length, withSources ? 1 : 0);
+    assert.deepEqual(savedOutline.chapters[0].insight_ids, withSources ? ['insight-1'] : []);
+    assert.ok((await fs.readFile(path.join(dir,'script.md'),'utf8')).includes('바박이'));
+    const calls = prompts.length;
+    await assert.rejects(runLongform(ctx), /검사: 장면 생성 전에 중단/);
+    assert.equal(prompts.length,calls,'이어서 만들 때 조사·뼈대·대본을 다시 호출하면 안 된다');
+  } finally { await fs.rm(dir,{recursive:true,force:true}); }
+}
 console.log('longform.check ok');

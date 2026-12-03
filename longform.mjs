@@ -16,8 +16,8 @@ export const MANUAL_MAX_EPISODES = 3;
 // 말투. rule = 대본 프롬프트에 넣는 말투 지시, profile = 검수 기준(어미 비율)
 export const VOICES = {
   calm: {
-    name: '담담한 3인칭 평어체', desc: '다큐 나레이션처럼 담담하게, ~였다·~했다',
-    rule: '담담한 3인칭 관찰자 평어체다. 문장은 ~였다/~했다/~됐다/~않았다로 끝낸다(~습니다·~요 금지). 소설 낭독이 아니라 다큐 나레이션처럼 사실·숫자·행동을 짧게 쌓는다. 화자가 끼어들어 평가하거나 교훈을 말하지 않는다(교훈은 마지막 챕터 끝 한 줄만).',
+    name: '담담한 현실 풍자', desc: '진지한 말투로 전하는 씁쓸한 웃음과 의외의 사실',
+    rule: '담담한 3인칭 관찰자 평어체다. 문장은 ~였다/~했다/~됐다/~않았다로 끝낸다(~습니다·~요 금지). 바박이는 진지한데 계산과 현실이 어긋나는 상황에서 웃음이 난다. 화자는 가끔 건조한 한마디로 그 차이를 짚되 농담을 설명하거나 훈계하지 않는다.',
     profile: { plain: [0.6, 1], formal: [0, 0.15], polite: [0, 0.15] }
   },
   radio: {
@@ -124,7 +124,11 @@ export function toneReport(text, voice = 'calm', { minNumbersPer1000 = 8, strict
   }
   if (maxSame >= 5) problems.push(`같은 끝말("~${tail(sentences.find((s, i) => i && tail(s) === tail(sentences[i - 1])) || '')}")로 ${maxSame}문장 연달아 끝난다. 끝말을 바꾼다(~였다/~않았다/명사로 끊기/대사 등).`);
   if (maxShort >= 4) problems.push(`18자 이하 짧은 문장이 ${maxShort}개 연달아 이어져 뚝뚝 끊긴다. 일부를 이어 붙여 호흡을 만든다.`);
-  if (needOutro && !/구독|댓글|좋아요|알림/.test(sentences.slice(-2).join(' '))) problems.push('마지막에 시청자에게 건네는 아웃트로 한 문장(구독·댓글·좋아요 중 하나를 언급)이 없다. 교훈 한 줄 뒤에 담백하게 한 문장 덧붙인다.');
+  if (needOutro) {
+    const outro = sentences.slice(-2).join(' ');
+    if (!/구독|댓글|좋아요|알림/.test(outro)) problems.push('마지막에 시청자에게 건네는 아웃트로 한 문장(구독·댓글·좋아요 중 하나를 언급)이 없다. 여운 뒤에 담백하게 한 문장 덧붙인다.');
+    if (/(?:구독|댓글|좋아요|알림)[^.!?…]{0,60}(?:라고|다고|고)\s*(?:했다|말했다|부탁했다|요청했다)/.test(outro)) problems.push('아웃트로가 간접화법이다. "댓글을 남겨 달라고 했다"처럼 이야기 속 행동으로 쓰지 말고 화자가 시청자에게 직접 건네는 한 문장으로 고친다.');
+  }
   const r = rhythm(sentences);
   if (strictRhythm && sentences.length >= 6) {
     if (r.mean < 22 || r.mean > 62) problems.push(`문장 평균 길이가 ${Math.round(r.mean)}자다. 35~55자 안팎으로 맞춘다.`);
@@ -139,13 +143,22 @@ export function toneReport(text, voice = 'calm', { minNumbersPer1000 = 8, strict
   const numbers = numberCount(text);
   const density = chars ? numbers / (chars / 1000) : 0; // 실제 글자 수 기준(허용 횟수 계산과 달리 1천 자 미만도 그대로)
   if (minNumbersPer1000 && numbers < Math.ceil((chars / 1000) * minNumbersPer1000)) {
-    problems.push(`금액·기간·개수 같은 구체적인 숫자가 부족하다(${numbers}개). 사실처럼 느껴지게 숫자를 넣는다.`);
+    problems.push(`금액·기간·개수 같은 구체적인 숫자가 부족하다(${numbers}개). 창작 사건의 계산을 구체화하되 일반 통계나 연구 수치를 지어내지 않는다.`);
   }
   return { chars, sentences: sentences.length, avgLen: Math.round(r.mean), cv: Number(r.cv.toFixed(2)), ratio, numberDensity: Number(density.toFixed(1)), issues, problems, ok: problems.length === 0 };
 }
 
 // ---- 프롬프트 ----
 const FORBIDDEN = '실존 인물·실제 회사·특정 강의/상품/브랜드의 실명, 혐오 표현, 과도한 선정성, 투자·의료 조언처럼 단정하는 말, 범죄·자해 미화';
+export const CHANNEL_RULES = [
+  '채널 방향: 씁쓸하게 웃기는 현실 풍자 + "이건 몰랐네" 싶은 의외의 사실.',
+  '- 바박이의 그럴듯한 계산 → 현실의 어긋남 → 이유를 이해하게 하는 사실 → 씁쓸한 한마디로 이어 간다. 모든 챕터를 같은 틀로 반복하지 않는다.',
+  '- 웃음은 기대와 결과의 차이, 사소한 몸짓, 앞서 나온 물건의 재등장으로 만든다. 건조한 한마디는 챕터당 0~1번. 억지 유행어·웃음 효과 지시·농담 해설은 쓰지 않는다.',
+  '- 순진한 바박이에게 공감하게 한다. 가난·외모·피해자를 조롱하지 않고 허세·마케팅·조직의 모순과 누구나 할 법한 착각을 풍자한다.',
+  '- 의외의 사실은 한 편에 1~3개, 이야기와 맞을 때만 쓴다. 상식 퀴즈·지식 코너·용어 강의로 흐름을 끊지 않고 바박이가 왜 착각했는지 또는 무엇을 놓쳤는지 보여 준다.',
+  '- 일반 사실은 제공된 출처 자료 안에서만 쓴다. "연구에 따르면"·통계·심리학 이름·과학적 원인을 기억으로 만들어 넣지 않는다. 근거가 없으면 그 사실을 빼고 창작 사건만 쓴다.',
+  '- 이야기 속 가상 금액·인물·사건과 실제 일반 사실을 섞어 실화처럼 포장하지 않는다. 자료의 조건·대상·시점을 생략해 보편 법칙으로 과장하지 않는다.'
+].join('\n');
 export const NATURAL_RULES = [
   '- 소리 내어 읽었을 때 한 번에 읽히는 길이로 쓴다: 문장 평균 35~55자, 가끔 20자 이하 짧은 문장(박자), 최대 85자. 길고 짧은 문장을 섞는다.',
   '- 감정을 설명하지 말고 행동·숫자·장면으로 보여 준다("절망했다" 대신 "통장 잔고를 세 번 다시 확인했다").',
@@ -156,7 +169,7 @@ export const NATURAL_RULES = [
   '- 숫자·단위는 한글로 읽히는 표기만 쓴다(265만 원, 12개, 3주). 괄호, 영문 약어, 주소, 이모지, 특수기호는 쓰지 않는다(음성으로 읽는다).',
   '- 사실만 나열하는 보고서체가 되지 않게 챕터마다 장면 디테일(시간·소리·물건·몸짓)을 2~3개 넣는다.',
   '- 한국어는 주어를 자주 생략한다. 주인공 이름으로 문장을 연달아 시작하지 않고(전체의 30% 이하), 행동·상황·시간으로 시작한다. 같은 끝말(~했다)로 4문장 이상 연달아 끝내지 않는다.',
-  '- 인물의 대사는 챕터당 1~2개, 짧게 큰따옴표로 넣는다(인물이 실제로 한 말). 설명·평가·감탄은 화자가 하지 않는다.',
+  '- 인물의 대사는 챕터당 1~2개, 짧게 큰따옴표로 넣는다. 화자는 장황한 평가·훈계·억지 감탄을 하지 않는다. 기대와 현실의 차이를 짚는 건조한 한마디는 가능하다.',
   `- 금지: ${FORBIDDEN}.`
 ].join('\n');
 
@@ -164,9 +177,44 @@ const memoLine = (memo) => (String(memo || '').trim() ? `말투 메모(사용자
 const heroLine = (hero) => `고정 주인공: ${hero.name} — ${hero.persona || '평범한 직장인'}. 이야기의 주인공은 항상 ${hero.name}이다. 조연(사수·동료·가족 등)은 이야기마다 새로 만든다(최대 3명).`;
 const jsonOnly = '결과는 JSON 하나만 마지막에 출력한다. 파일을 만들거나 수정하지 않는다. 질문하지 않는다.';
 
+export function researchPrompt({ topic }) {
+  return [
+    `바박이 현실 풍자 영상의 소재 조사. 주제: ${topic}`,
+    '웹 검색을 하고 공식 기관·연구 원문·공식 설명 페이지를 직접 열어 실제 내용을 읽는다. 검색 결과 요약이나 기억만으로 사실을 확정하지 않는다.',
+    '시청자가 "이건 몰랐네" 할 만하면서 이야기의 착각·반전을 설명하는 사실을 1~3개 찾는다. 뻔한 교훈·주제와 관계없는 잡학은 제외한다.',
+    'fact는 조건·대상·시점을 유지한 쉬운 한국어 1~2문장. connection은 바박이의 어느 행동·반전에 연결할지 한 줄. source에는 실제로 연 원문의 제목·https 주소·근거가 되는 원문 구절(180자 이내)을 담는다.',
+    '출처를 열 수 없거나 주장과 원문이 맞지 않으면 그 항목을 제외한다. 통계·연구·링크·인용을 만들지 않는다. 확인할 수 있는 사실이 없거나 웹 도구를 사용할 수 없으면 insights:[]를 반환한다.',
+    '금융·법률·건강 정보는 조언이나 단정적 효과로 쓰지 않는다. 최신 조건이 중요한 자료는 게시·개정 시점을 확인한다.',
+    '형식: {"insights":[{"fact":"","connection":"","source":{"title":"","url":"https://...","quote":"실제로 읽은 근거 구절"}}]}',
+    jsonOnly
+  ].join('\n');
+}
+
+// 형식 검증이다. 실제 출처의 내용 확인은 위 조사 단계에서 수행한다.
+export function validateResearch(raw) {
+  const insights = [], seen = new Set();
+  for (const item of Array.isArray(raw?.insights) ? raw.insights : []) {
+    const fact = String(item?.fact || '').trim().slice(0, 600);
+    const connection = String(item?.connection || '').trim().slice(0, 300);
+    const title = String(item?.source?.title || '').trim().slice(0, 200);
+    const quote = String(item?.source?.quote || '').trim().slice(0, 180);
+    let url;
+    try { url = new URL(item?.source?.url); } catch { continue; }
+    if (!fact || !connection || !title || !quote || url.protocol !== 'https:' || url.username || url.password || seen.has(fact)) continue;
+    seen.add(fact);
+    insights.push({ id: `insight-${insights.length + 1}`, fact, connection, source: { title, url: url.href, quote } });
+    if (insights.length === 3) break;
+  }
+  return { insights };
+}
+const insightContext = (insights = []) => insights.length
+  ? `이번 챕터에서만 사용할 사실 자료(조건을 바꾸지 않는다):\n${insights.map((f) => `${f.id}: ${f.fact}\n연결: ${f.connection}\n출처: ${f.source.title} ${f.source.url}\n근거: ${f.source.quote}`).join('\n')}\n자료를 강의하지 말고 사건 속 1~2문장으로 연결한다. 출처 주소·인용 문구는 나레이션으로 읽지 않는다.`
+  : '이번 챕터에 배정된 일반 사실은 없다. 새로운 상식·연구·통계를 만들지 않고 사건을 진행한다.';
+
 export function topicPrompt({ chip = '', custom = '', avoid = [], hints = [] }) {
   return [
     '유튜브 롱폼(약 10분) "썰" 영상의 주제를 정한다.',
+    CHANNEL_RULES,
     custom ? `사용자가 정한 주제: ${custom} (이 주제를 다듬어 한 줄로)` : `분야: ${TOPICS[chip] || '직장인·부업·돈 이야기'}. 조회수가 잘 나올 만한 자극적이되 선정적이지 않은 주제 후보 5개를 만든 뒤 가장 좋은 하나를 고른다.`,
     !custom && hints.length ? `요즘 화제(참고만, 지어내지 않는다): ${hints.slice(0, 30).join(' / ')}` : '',
     avoid.length ? `이미 만든 주제(겹치지 않게): ${avoid.slice(0, 20).join(' / ')}` : '',
@@ -176,18 +224,21 @@ export function topicPrompt({ chip = '', custom = '', avoid = [], hints = [] }) 
   ].filter(Boolean).join('\n');
 }
 
-export function outlinePrompt({ topic, length, voice, hero, memo }) {
+export function outlinePrompt({ topic, length, voice, hero, memo, insights = [] }) {
   const L = LENGTHS[lengthKey(length)];
   return [
     `유튜브 롱폼 썰 영상의 뼈대를 짠다. 주제: ${topic}`,
     heroLine(hero),
+    CHANNEL_RULES,
+    insights.length ? `조사한 사실(그대로 조건을 지킨다):\n${JSON.stringify(insights)}` : '확인한 일반 사실이 없다. 상식·연구·통계를 창작하지 않고 상황의 어긋남으로 웃기는 이야기를 짠다.',
     `길이: 약 ${L.minutes}분 = 본문 약 ${L.chars}자, 챕터 ${L.chapters}개.`,
     `말투: ${VOICES[voiceKey(voice)].name}.`,
     memoLine(memo),
-    '구조: 훅(결과부터 던진다) → 평범한 일상·배경 → 계기와 유혹 → 점점 깊어지는 전개(구체적인 숫자·디테일) → 위기·반전 → 결말 → 교훈 한 줄 → 아웃트로 한 문장(구독·댓글 유도). 챕터에 나눠 담는다.',
+    '구조: 결과가 궁금한 훅 → 바박이의 그럴듯한 계획 → 작은 어긋남과 선택 → 의외의 사실로 드러나는 착각 → 반전·결과 → 씁쓸한 여운 → 시청자에게 직접 건네는 아웃트로. 시작에 둔 물건·금액·약속을 뒤에서 다시 써 웃음을 만든다.',
     '챕터 제목은 설명란 타임스탬프로도 쓰므로 구체적인 숫자·상황이 든 한 줄로 쓴다(예: "월급 265만 원, 새벽에 뜬 월 1,200만 원 광고").',
     '조연은 최대 3명, 직함형 가명(예: 최 과장). 외형은 영어 한 줄(나이·머리·옷)로 적는다.',
-    `형식: {"title":"영상 제목 후보","logline":"한 줄 요약","cast":[{"name":"","role":"","look":"영어 외형"}],"chapters":[{"title":"","beats":"이 챕터에서 일어나는 일(2~3문장)","chars":${Math.round(L.chars / L.chapters)}}]}`,
+    '각 사실은 가장 잘 맞는 챕터 하나에만 insight_ids로 배정하고 그 챕터의 beats에 어떻게 연결할지 적는다. 한 챕터에 최대 1개, 어울리지 않는 자료는 쓰지 않는다. music은 dry(건조한 풍자)·tension(긴장)·reflective(씁쓸한 여운) 중 전체 분위기에 맞는 하나.',
+    `형식: {"title":"영상 제목 후보","logline":"한 줄 요약","music":"dry","cast":[{"name":"","role":"","look":"영어 외형"}],"chapters":[{"title":"","beats":"이 챕터에서 일어나는 일(2~3문장)","insight_ids":["insight-1"],"chars":${Math.round(L.chars / L.chapters)}}]}`,
     `chapters는 정확히 ${L.chapters}개.`,
     jsonOnly
   ].filter(Boolean).join('\n');
@@ -200,6 +251,8 @@ export function chapterPrompt({ outline, index, voice, hero, memo, summaries = [
   return [
     `유튜브 롱폼 썰 영상의 대본 ${index + 1}/${outline.chapters.length}번째 챕터를 쓴다. 영상 전체 주제: ${outline.topic}`,
     heroLine(hero),
+    CHANNEL_RULES,
+    insightContext((outline.insights || []).filter((f) => ch.insight_ids?.includes(f.id))),
     outline.cast?.length ? `조연: ${outline.cast.map((c) => `${c.name}(${c.role})`).join(', ')}` : '',
     `말투: ${v.name} — ${v.rule}`,
     memoLine(memo),
@@ -208,18 +261,19 @@ export function chapterPrompt({ outline, index, voice, hero, memo, summaries = [
     facts.length ? `이미 정해진 사실(숫자·이름은 이와 어긋나지 않게): ${facts.join(' / ')}` : '',
     `이번 챕터 제목: ${ch.title}`, `이번 챕터에서 일어나는 일: ${ch.beats}`,
     index === 0 ? '첫 문장부터 결과나 반전을 던지는 훅이어야 한다(인사말·소개로 시작하지 않는다).' : '',
-    last ? '마지막은 결말 → 교훈 한 줄 → 아웃트로 한 문장 순서로 끝낸다. 교훈은 훈계조("~해야 했다")가 아니라 담담한 한 줄이다. 아웃트로는 화자가 시청자에게 직접 건네는 담백하고 자연스러운 한 문장이며 구독·댓글·좋아요 중 하나를 꼭 언급한다(빠뜨리지 않는다). 모양 참고(그대로 쓰지 말고 이야기에 맞게 바꾼다): "비슷한 광고에 흔들려 본 적이 있다면 댓글로 이야기를 남겨 주길 바란다." / "이런 이야기가 남 일 같지 않다면 구독하고 다음 이야기도 들어 보길 바란다." — "구독으로 ~함께하면 좋겠다"처럼 어색한 직역투는 쓰지 않는다.' : '챕터 끝에서 다음 일을 암시하며 자연스럽게 끊는다(교훈·결론을 말하지 않는다).',
+    last ? '마지막은 결말 → 씁쓸한 여운 한 줄 → 아웃트로 한 문장 순서로 끝낸다. 아웃트로는 화자가 시청자에게 직접 건네는 말이다. 구독·댓글·좋아요 중 하나를 자연스럽게 언급하되 "댓글을 남겨 달라고 했다" 같은 간접화법·주인공의 행동으로 바꾸지 않는다. 모양 참고(그대로 쓰지 말고 이야기에 맞게 바꾼다): "비슷한 광고에 흔들려 본 적이 있다면 댓글로 이야기를 남겨 주길 바란다." — "구독으로 ~함께하면 좋겠다"처럼 어색한 직역투는 쓰지 않는다.' : '챕터 끝에서 다음 일을 암시하며 자연스럽게 끊는다(교훈·결론을 말하지 않는다).',
     `분량: 약 ${ch.chars}자(공백 제외, ±15%).`,
     '형식: {"text":"챕터 본문(문단 구분 없이 문장들을 이어서)","summary":"이 챕터 요약 한 줄","facts":["이 챕터에서 정해진 숫자·이름 몇 개"]}',
     jsonOnly
   ].filter(Boolean).join('\n');
 }
 
-export function fixPrompt({ text, problems, voice, memo }) {
+export function fixPrompt({ text, problems, voice, memo, insights = [] }) {
   return [
     '아래 대본 챕터를 고친다. 사건·숫자·이름·순서는 그대로 두고, 아래 문제만 자연스러운 말로 고친다. 새로운 사실을 만들지 않는다.',
     `말투: ${VOICES[voiceKey(voice)].name} — ${VOICES[voiceKey(voice)].rule}`,
     memoLine(memo),
+    CHANNEL_RULES, insightContext(insights),
     '고칠 문제:', ...problems.map((p) => `- ${p}`),
     '고친 뒤에도 지킬 규칙:', NATURAL_RULES,
     '<본문>', text, '</본문>',
@@ -229,18 +283,20 @@ export function fixPrompt({ text, problems, voice, memo }) {
 }
 
 // 낭독 편집: 쓴 글을 소리 내어 읽는 편집자가 어색한 곳만 고친다. 사실·숫자·이름·순서는 그대로
-export function polishPrompt({ text, voice, memo, last, hero }) {
+export function polishPrompt({ text, voice, memo, last, hero, insights = [] }) {
   return [
     '아래는 유튜브 롱폼 썰 영상 대본의 한 챕터다. 너는 이 글을 소리 내어 읽어 보며 어색한 곳만 고치는 한국어 편집자다. 사건·숫자·이름·순서는 바꾸지 않고, 새로운 사실을 만들지 않는다.',
     `말투: ${VOICES[voiceKey(voice)].name} — ${VOICES[voiceKey(voice)].rule}`,
     memoLine(memo),
+    CHANNEL_RULES, insightContext(insights),
     '점검표(해당하는 곳만 고친다):',
     '1) 소리 내어 읽다 숨이 걸리는 긴 문장 → 쉼표 위치를 바꾸거나 둘로 나눈다.',
     '2) 앞뒤 문장이 갑자기 튀는 곳 → 시간·행동을 잇는 한마디(그날 밤, 사흘 뒤, 그 사이)로 연결한다.',
     '3) 같은 말·같은 틀이 챕터 안에서 세 번 이상 반복(예: ~기로 했다, ~을 확인한 뒤, 바박이는 ~) → 다른 표현이나 주어 생략으로 바꾼다.',
     '4) 서류 요약처럼 건조한 문장 → 구체적인 행동·소리·물건 한 가지를 넣어 장면이 보이게 한다(과장하지 않는다).',
     '5) 직역투·어색한 조사·호응이 맞지 않는 문장을 자연스러운 한국어로 바로잡는다.',
-    last ? '6) 마지막 아웃트로가 어색하면 이야기에 맞는 담백한 한 문장(구독·댓글·좋아요 중 하나 언급)으로 다시 쓴다. 교훈은 훈계조가 아니어야 한다.' : '',
+    '출처 자료의 조건·숫자·대상은 그대로 둔다. 지식 설명이 길면 사건 속 한두 문장으로 줄이고, 억지 농담·피해자 조롱·용어 강의는 뺀다. 새 상식을 추가하지 않는다.',
+    last ? '6) 마지막 아웃트로가 어색하면 화자가 시청자에게 직접 건네는 한 문장(구독·댓글·좋아요 중 하나 언급)으로 다시 쓴다. 간접화법으로 바꾸지 않고 끝의 여운을 살린다.' : '',
     '분량은 ±10% 안에서 유지한다. 고친 뒤에도 지킬 규칙:', NATURAL_RULES,
     '<본문>', text, '</본문>',
     '형식: {"text":"고친 챕터 본문","changes":["고친 곳 요약(3개 이내)"]}',
@@ -254,6 +310,8 @@ export function scenesPrompt({ chapterTitle, sentences, hero, cast, range, voice
     `한 장면 = 연속한 문장 1~3개(낭독 약 10~20초, 60~110자). 이 챕터의 장면 수는 ${range[0]}~${range[1]}개 안에서 문장 수에 맞게 정한다.`,
     '나레이션 문장은 수정하지 않는다. 문장 번호 범위(from~to)와 장면 정보만 정한다. 모든 문장이 빠짐없이 순서대로 한 장면에 들어가야 한다.',
     `주인공은 ${hero.name}이고 조연: ${(cast || []).map((c) => c.name).join(', ') || '없음'}.`,
+    '현실 풍자 연출: 바박이는 진지한데 상황이 어긋나는 순간을 보여 준다. 자신만만함·계산 중·멈칫·못 본 척·멋쩍음 등 절제된 표정을 쓰고 매번 울거나 절망하지 않는다. 손·영수증·포장 작업·비어 가는 공간 등 행동과 소품으로 장면을 바꾼다. 휴대폰을 정면으로 들어 보이는 구도를 반복하지 않는다.',
+    '같은 물건의 종류·색·수량 설정을 이어 간다. 굿즈·상품은 이야기에서 정한 구체적인 물건이며 바박이 얼굴이 그려진 상품으로 바꾸지 않는다. 사실 설명 장면도 가짜 도표·논문·통계 글자를 만들지 말고 원리를 보여 주는 구체적인 행동으로 그린다.',
     '장면 정보: image_prompt(영어, 이 장면에 보이는 것만: 장소·행동·소품. 화풍·캐릭터 외형 설명은 쓰지 않는다. 글자·로고 금지), characters(보이는 인물 이름 배열), emotion(영어 한두 단어, 주인공 표정), camera(close-up / medium / wide / over-the-shoulder / top-down 중 하나, 연속 장면에서 같은 구도를 반복하지 않는다), tone(normal / emphasis / whisper 중 하나, 대부분 normal, 숫자 반전 문장은 emphasis, 쓸쓸한 문장은 whisper), emphasis(자막에서 노란색으로 강조할 핵심 단어·숫자를 나레이션에서 그대로 복사, 없으면 빈 문자열).',
     '문장:', ...sentences.map((s, i) => `${i + 1}. ${s}`),
     '형식: {"scenes":[{"from":1,"to":2,"image_prompt":"","characters":[""],"emotion":"","camera":"","tone":"normal","emphasis":""}]}',
@@ -265,6 +323,7 @@ export function metaPrompt({ topic, outline, chapterTitles }) {
   return [
     `유튜브 롱폼 썰 영상의 제목·썸네일 문구·설명을 만든다. 주제: ${topic}. 줄거리: ${outline.logline || ''}`,
     `챕터: ${chapterTitles.join(' / ')}`,
+    '바박이 채널은 씁쓸하게 웃기는 현실 풍자와 의외의 사실을 섞는다. 바박이의 예상과 결과의 간극으로 궁금증을 만들고, 가짜 실화·검증되지 않은 지식·연구 결과를 제목의 사실처럼 내세우지 않는다.',
     '제목 후보 3개: 45자 안팎, 앞 단어부터 궁금하게, 구체적인 숫자 포함, 낚시·과장·특정인 저격 금지. 가장 좋은 하나의 번호(0~2)를 pick으로.',
     '썸네일 문구: 두 줄, 각 줄 10자 이내(예: "리딩방의 현실"). 짧고 세게. badge는 썸네일 왼쪽 위 빨간 배지 한 줄(18자 이내, 숫자 포함 가능).',
     '설명: 요약 2~3줄(챕터 제목을 그대로 쓰지 않는다), 해시태그 3~5개(# 없이 단어만).',
@@ -274,13 +333,20 @@ export function metaPrompt({ topic, outline, chapterTitles }) {
 }
 
 // ---- 검증·장면 나누기 ----
-export function validateOutline(raw, n) {
+export function validateOutline(raw, n, insights = []) {
   if (!raw || !Array.isArray(raw.chapters) || raw.chapters.length !== n) throw new Error(`뼈대의 챕터가 ${n}개가 아닙니다`);
   for (const c of raw.chapters) if (!String(c?.title || '').trim() || !String(c?.beats || '').trim()) throw new Error('뼈대의 챕터 제목·내용이 비었습니다');
+  const available = new Set(insights.map((f) => f.id)), used = new Set();
   return {
     title: String(raw.title || '').trim(), logline: String(raw.logline || '').trim(),
+    music: ['dry', 'tension', 'reflective'].includes(raw.music) ? raw.music : 'dry',
+    insights,
     cast: (Array.isArray(raw.cast) ? raw.cast : []).filter((c) => c?.name).slice(0, 3).map((c) => ({ name: String(c.name).trim(), role: String(c.role || '').trim(), look: String(c.look || '').trim() })),
-    chapters: raw.chapters.map((c) => ({ title: String(c.title).trim(), beats: String(c.beats).trim(), chars: Number(c.chars) || 400 }))
+    chapters: raw.chapters.map((c) => {
+      const insight_ids = (Array.isArray(c.insight_ids) ? c.insight_ids : []).filter((id) => available.has(id) && !used.has(id)).slice(0, 1);
+      insight_ids.forEach((id) => used.add(id));
+      return { title: String(c.title).trim(), beats: String(c.beats).trim(), chars: Number(c.chars) || 400, insight_ids };
+    })
   };
 }
 
@@ -338,7 +404,8 @@ export function imagePrompt(scene, hero, cast = []) {
     `Main character ${hero.name}, exactly as in the attached character sheet: ${hero.look}.`,
     STYLE_SKELETON,
     looks.length ? `Supporting characters in this scene: ${looks.join('; ')}.` : '',
-    `Very readable exaggerated expression of the main character: ${scene.emotion}. Camera: ${scene.camera}.`,
+    `Readable but understated expression of the main character: ${scene.emotion}. Dry observational comedy, sincere reactions, no automatic crying or exaggerated despair. Camera: ${scene.camera}.`,
+    'Keep story props consistent. Products are the specific objects described in the scene, not merchandise depicting the main character. Do not turn a blank phone screen toward the viewer unless essential to the action.',
     `Scene: ${scene.image_prompt}.`,
     'Landscape 16:9. No text, no letters, no logos.'
   ].filter(Boolean).join(' ');
@@ -382,12 +449,13 @@ export function buildAss(cues, { font = 'Black Han Sans', size = 64, w = 1920, h
 
 // ---- 설명란·진행 ----
 export const mmss = (sec) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
-export const DISCLAIMER = '※ 이 영상은 실제 사례를 참고해 재구성한 창작 스토리텔링 콘텐츠이며, 등장하는 인물·회사·금액은 실제와 무관합니다.';
+export const DISCLAIMER = '※ 이 영상은 창작 스토리텔링 콘텐츠입니다. 바박이와 주변 인물의 사건·대사·금액은 창작이며 실존 인물·회사와 무관합니다. 함께 소개한 일반 사실은 이야기 속 설정과 구분합니다.';
 // starts: 챕터별 시작 시각(초). 첫 줄은 반드시 0:00
-export function descriptionText({ summary = '', chapters = [], starts = [], hashtags = [] }) {
+export function descriptionText({ summary = '', chapters = [], starts = [], hashtags = [], insights = [], musicCredit = '' }) {
   const stamps = chapters.map((c, i) => `${mmss(i === 0 ? 0 : starts[i] || 0)} ${c.title || c}`);
   const tags = [...new Set(hashtags.map((t) => String(t).replace(/\s+/g, '').replace(/^#*/, '')).filter(Boolean))].slice(0, 5).map((t) => `#${t}`);
-  return [summary.trim(), '', ...stamps, '', DISCLAIMER, '', tags.join(' ')].join('\n').trim() + '\n';
+  const sources = insights.length ? ['참고 자료(이야기와 연결한 일반 사실)', ...insights.map((f) => `- ${f.fact}\n  ${f.source.title}: ${f.source.url}`)] : [];
+  return [summary.trim(), '', ...stamps, '', DISCLAIMER, '', ...sources, '', musicCredit ? `배경음악\n${musicCredit}` : '', '', tags.join(' ')].join('\n').trim() + '\n';
 }
 export const STAGES = ['topic', 'outline', 'script', 'scenes', 'images', 'voice', 'clips', 'join', 'meta'];
 export const STAGE_NAMES = { topic: '주제', outline: '뼈대', script: '대본', scenes: '장면', images: '그림', voice: '음성', clips: '영상', join: '합치기', meta: '제목·썸네일' };

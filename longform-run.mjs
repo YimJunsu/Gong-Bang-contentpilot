@@ -35,7 +35,8 @@ const validPng = async (file) => {
 // 챕터 하나: 쓰기 → 말투 검수·다듬기(최대 2번) → 낭독 편집(한 번, 결과가 더 나쁘면 버린다). ask(prompt, what)가 JSON을 돌려준다
 export async function composeChapter({ ask, lf, outline, index, voice, hero, memo, summaries = [], facts = [], log = () => {} }) {
   const n = index + 1;
-  const clean = (v) => String(v || '').replace(/s+/g, ' ').trim();
+  const clean = (v) => String(v || '').replace(/\s+/g, ' ').trim();
+  const insights = (outline.insights || []).filter((f) => outline.chapters[index].insight_ids?.includes(f.id));
   const raw = await ask(lf.chapterPrompt({ outline, index, voice, hero, memo, summaries, facts }), `대본 ${n}`);
   let text = clean(raw.text);
   if (!text) throw new Error(`대본 ${n}: 본문이 비어 있습니다`);
@@ -45,13 +46,13 @@ export async function composeChapter({ ask, lf, outline, index, voice, hero, mem
   const short = (r) => r.problems.map((p) => p.split(/[.(]/)[0]).join(' · ');
   for (let round = 1; round <= 2 && !report.ok; round += 1) {
     log(`  말투 검수 ${report.problems.length}건 → 다듬기 ${round}/2: ${short(report)}`);
-    const next = clean((await ask(lf.fixPrompt({ text, problems: report.problems, voice, memo }), `대본 ${n} 다듬기`)).text);
+    const next = clean((await ask(lf.fixPrompt({ text, problems: report.problems, voice, memo, insights }), `대본 ${n} 다듬기`)).text);
     if (next) { text = next; report = lf.toneReport(text, voice, opts); }
   }
   // 낭독 편집: 소리 내어 읽는 편집자가 어색한 곳(연결·반복·직역투·아웃트로)만 고친다. 분량이 크게 바뀌거나 검수 결과가 나빠지면 원본 유지
   let polished = false;
   try {
-    const pol = await ask(lf.polishPrompt({ text, voice, memo, last, hero }), `대본 ${n} 낭독 편집`);
+    const pol = await ask(lf.polishPrompt({ text, voice, memo, last, hero, insights }), `대본 ${n} 낭독 편집`);
     const cand = clean(pol.text);
     if (cand) {
       const r2 = lf.toneReport(cand, voice, opts);
@@ -90,8 +91,18 @@ export async function runLongform(ctx) {
   await stage('outline');
   let outline = await readJ(path.join(dir, 'outline.json'));
   if (!outline) {
+    const researchFile = path.join(dir, 'research.json');
+    let research = await readJ(researchFile);
+    if (!research) {
+      log('이야기와 연결할 의외의 사실·출처 조사 중');
+      try { research = lf.validateResearch(await ask(lf.researchPrompt({ topic: input.topic }), '사실 조사')); }
+      catch (e) { research = { insights: [] }; await warn(`사실 조사 실패(${e.message}) — 일반 사실을 추가하지 않습니다`); }
+      await writeJ(researchFile, { ...research, researchedAt: new Date().toISOString() });
+    }
+    const insights = lf.validateResearch(research).insights;
+    if (!insights.length) await warn('출처 자료를 갖춘 사실이 없어 이번 편은 현실 풍자 이야기로만 만듭니다');
     log('뼈대 짜는 중');
-    outline = lf.validateOutline(await ask(lf.outlinePrompt({ topic: input.topic, length, voice, hero, memo: input.memo }), '뼈대'), L.chapters);
+    outline = lf.validateOutline(await ask(lf.outlinePrompt({ topic: input.topic, length, voice, hero, memo: input.memo, insights }), '뼈대'), L.chapters, insights);
     outline.chapters.forEach((c) => { c.chars = Math.round(L.chars / L.chapters); }); // 분량은 AI 값이 아니라 길이표로
     outline.topic = input.topic;
     await writeJ(path.join(dir, 'outline.json'), outline);
@@ -147,7 +158,7 @@ export async function runLongform(ctx) {
   log(`장면 ${scenes.length}개`);
 
   // 4) 그림: 한 번에 images_per_run장씩, 동시에 image_concurrency개. 빠진 장은 두 번까지 다시 요청, 그래도 없으면 이웃 장면 그림을 쓴다
-  await fs.copyFile(hero.refFile, path.join(dir, 'ref', 'hero.png')).catch(() => {});
+  await fs.copyFile(hero.refFile, path.join(dir, 'ref', 'hero.png'));
   const imageFile = (i) => path.join(dir, 'images', lf.sceneFile(i));
   const missing = async () => { const list = []; for (const s of scenes) if (!(await validPng(imageFile(s.index)))) list.push(s.index); return list; };
   const perRun = Math.max(1, Number(lc.images_per_run) || 4), conc = Math.max(1, Number(lc.image_concurrency) || 2);
@@ -215,13 +226,26 @@ export async function runLongform(ctx) {
   await joinScenes(clipFiles, path.join(dir, 'build'), plain, quiet);
   let seconds = await duration(plain);
   const final = path.join(dir, 'final.mp4');
-  const bgmDir = path.resolve(lc.bgm_dir || path.join(path.dirname(fileURLToPath(import.meta.url)), 'assets', 'bgm'));
-  const bgms = existsSync(bgmDir) && lc.bgm !== false ? readdirSync(bgmDir).filter((f) => BGM_EXT.test(f)).sort() : [];
+  const bgmRoot = path.resolve(lc.bgm_dir || path.join(path.dirname(fileURLToPath(import.meta.url)), 'assets', 'bgm'));
+  const music = ['dry', 'tension', 'reflective'].includes(outline.music) ? outline.music : 'dry';
+  const moodDir = path.join(bgmRoot, music);
+  const tracks = (d) => existsSync(d) ? readdirSync(d, { withFileTypes: true }).filter((f) => f.isFile() && BGM_EXT.test(f.name)).map((f) => f.name).sort() : [];
+  const moodTracks = tracks(moodDir);
+  const bgmDir = moodTracks.length ? moodDir : bgmRoot;
+  const bgms = lc.bgm !== false ? (moodTracks.length ? moodTracks : tracks(bgmRoot)) : [];
+  let musicFile = '', musicCredit = '';
   if (bgms.length) {
     const pick = bgms[parseInt(createHash('sha1').update(input.topic).digest('hex').slice(0, 6), 16) % bgms.length];
+    musicFile = pick;
+    const musicMeta = await readJ(path.join(bgmDir, `${path.parse(pick).name}.json`));
+    musicCredit = typeof musicMeta?.credit === 'string' ? musicMeta.credit.trim().slice(0, 2000) : '';
     log(`BGM: ${pick}`);
-    await mixBgm(dir, plain, path.join(bgmDir, pick), { db: Number(lc.bgm_volume_db) || -20, seconds, out: final, log });
-  } else await fs.copyFile(plain, final);
+    const db = Number(lc.bgm_volume_db ?? -20);
+    await mixBgm(dir, plain, path.join(bgmDir, pick), { db: Number.isFinite(db) ? Math.min(0, Math.max(-50, db)) : -20, seconds, out: final, log });
+  } else {
+    await fs.copyFile(plain, final);
+    if (lc.bgm !== false) await warn('BGM용 곡이 없습니다. assets/bgm에 사용 가능한 음원을 넣으면 다음 생성부터 합성합니다.');
+  }
   seconds = await duration(final);
   log(`합치기 완료: ${lf.mmss(seconds)} (${scenes.length}장면)`);
 
@@ -248,12 +272,15 @@ export async function runLongform(ctx) {
     acc += ((await readJ(path.join(dir, 'audio', lf.sceneFile(s.index, 'json'))))?.seconds || 0) + SCENE_TAIL;
   }
   const hashtags = (Array.isArray(m?.hashtags) ? m.hashtags : []).map(String);
-  const description = lf.descriptionText({ summary: String(m?.summary || outline.logline || ''), chapters, starts, hashtags: [] });
+  const usedInsightIds = new Set(outline.chapters.flatMap((c) => c.insight_ids || []));
+  const insights = (outline.insights || []).filter((f) => usedInsightIds.has(f.id));
+  const description = lf.descriptionText({ summary: String(m?.summary || outline.logline || ''), chapters, starts, hashtags: [], insights, musicCredit });
   await fs.writeFile(path.join(dir, UPLOAD_TXT), uploadText({ uploadTitle: title, description: description.trim(), hashtags }), 'utf8');
   const result = {
     kind: 'longform', topic: input.topic, title, titles, description: description.trim(), hashtags, seconds: Math.round(seconds), scenes: scenes.length,
     thumbnail, chapters: chapters.map((c, i) => ({ title: c.title, start: Math.round(starts[i] || 0) })), hero: hero.name, voice, length,
-    tone: status.tone, warnings: status.warnings || [], createdAt: new Date().toISOString()
+    tone: status.tone, warnings: status.warnings || [], createdAt: new Date().toISOString(),
+    insights, music: musicFile ? { mood: music, file: musicFile, credit: musicCredit } : null
   };
   await writeJ(path.join(dir, 'meta.json'), result);
 

@@ -2091,9 +2091,10 @@ function Longform({ jobs, startJob, go }) {
   const runs = jobs.filter((j) => j.type === 'longform').slice(0, 6);
   return (
     <>
-      <Head title="롱폼" desc="고정 주인공이 나오는 10분 안팎 썰 영상을 만들어 둡니다. 대본은 소리 내어 읽었을 때 자연스러운지 자동으로 검수합니다. 업로드는 직접 하세요" />
+      <Head title="롱폼" desc="씁쓸하게 웃기는 현실 이야기와 의외의 사실을 고정 주인공의 10분 안팎 영상으로 만듭니다. 업로드는 직접 하세요" />
       <section className="panel" data-tour="longform-hero">
         <h2 className="panel-title">고정 주인공 <span className="tools">{hero && !editHero && <button className="btn" onClick={() => setEditHero(true)}>수정</button>}</span></h2>
+        <p className="muted">유튜브 영상용 주인공입니다. 블로그 캐릭터와 별개로 공방 프로젝트에 저장합니다.</p>
         {info && !hero && <p className="muted">모든 영상의 주인공이 될 캐릭터를 먼저 등록하세요. 이름·성격·외형 설명과 기준 그림 한 장이 필요합니다.</p>}
         {info && (!hero || editHero) && <HeroForm hero={hero} onSaved={async () => { setEditHero(false); await load(); }} onCancel={() => setEditHero(false)} />}
         {hero && !editHero && (
@@ -2104,6 +2105,7 @@ function Longform({ jobs, startJob, go }) {
         )}
       </section>
       <section className="panel" data-tour="longform-make">
+        {info?.outputDir && <p className="muted">저장 위치: {info.outputDir}</p>}
         <div className="field"><span>분야</span>
           <div className="pickchips">
             {Object.entries(info?.topics || {}).map(([id, name]) => <button key={id} type="button" className={`pickchip${chip === id ? ' on' : ''}`} aria-pressed={chip === id} onClick={() => setChip(id)}>{name}</button>)}
