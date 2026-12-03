@@ -24,13 +24,13 @@ const Emoji = ({ name, size = 22 }) => <img className="emoji" src={`/emoji/${nam
 const MENU = [
   { group: null, items: [['home', '홈', 'chart']] },
   { group: '블로그', items: [['topics', '주제 찾기', 'fire'], ['write', '글 쓰기', 'memo'], ['autoposts', '글 자동화', 'robot'], ['products', '오늘의 상품', 'camera'], ['posts', '글 목록', 'books'], ['campaigns', '체험단', 'news'], ['visits', '댓글 답방', 'check']] },
-  { group: '숏폼', items: [['shortform', '만들기', 'clapper'], ['autoshorts', '자동 만들기', 'rocket'], ['shortlist', '만든 영상', 'clapper']] },
+  { group: '숏폼', items: [['shortform', '만들기', 'clapper'], ['autoshorts', '자동 만들기', 'rocket'], ['longform', '롱폼', 'clapper'], ['shortlist', '만든 영상', 'clapper']] },
   { group: '도구', items: [['extract', 'mp3·mp4 추출기', 'clapper']] },
   { group: '', items: [['soon', '곧 나와요', 'sparkles'], ['jobs', '작업 로그', 'clipboard'], ['settings', '설정', 'gear']] }
 ];
 // 예전 메뉴 주소(알림·저장된 탭·투어) → 지금 화면
 const OLD_TAB = { reward: 'topics', shortents: 'topics', character: 'shortform', shorts: 'shortform', reel: 'shortform', clip: 'shortform', auto: 'autoposts', insta: 'soon', threads: 'soon' };
-const TYPE = { write: '글 생성', draft: '임시저장', discover: '수집·추천', scrape: '화면 읽기', shorts: '숏폼 생성', reel: '릴스·쇼츠 생성', render: '숏폼 렌더링', clip: '클립 숏폼', visit: '답방 준비', poses: '캐릭터 포즈', autoshorts: '쇼츠 자동화', autopost: '글 자동화', products: '오늘의 상품', character: '캐릭터 숏폼', extract: 'mp3·mp4 추출' };
+const TYPE = { write: '글 생성', draft: '임시저장', discover: '수집·추천', scrape: '화면 읽기', shorts: '숏폼 생성', reel: '릴스·쇼츠 생성', render: '숏폼 렌더링', clip: '클립 숏폼', visit: '답방 준비', poses: '캐릭터 포즈', autoshorts: '쇼츠 자동화', autopost: '글 자동화', products: '오늘의 상품', longform: '롱폼', character: '캐릭터 숏폼', extract: 'mp3·mp4 추출' };
 const STATUS = { running: ['hourglass', '진행 중'], done: ['check', '완료'], failed: ['cross', '실패'] };
 
 // 오래 걸리는 일(새로고침·로그인 창·세션 확인)은 다른 화면에 다녀와도 '진행 중'이 남아야 한다.
@@ -286,6 +286,7 @@ export default function Page() {
     write: <Write draft={draft} setDraft={setDraft} engine={state?.config?.engine} startJob={startJob} categories={state?.categories || []} hasRules={state?.hasRules} naver={naverOf(state?.config)} rootOk={state?.rootOk} root={state?.root} go={go} />,
     autoposts: <AutoPosts jobs={jobs} go={go} />,
     products: <Products jobs={jobs} naver={naverOf(state?.config)} categories={state?.categories || []} hasRules={state?.hasRules} rootOk={state?.rootOk} root={state?.root} engine={state?.config?.engine} startJob={startJob} go={go} />,
+    longform: <Longform jobs={jobs} startJob={startJob} go={go} />,
     autoshorts: <AutoShorts jobs={jobs} startJob={startJob} go={go} config={state?.config} reload={loadState} />,
     shortform: <ShortsHub config={state?.config} reload={loadState} startJob={startJob} jobs={jobs} go={go} />,
     shortlist: <ShortList startJob={startJob} jobs={jobs} go={go} />,
@@ -990,9 +991,9 @@ function ShortList({ startJob, jobs }) {
       <style>{fontFaces}</style>
       <Head title="만든 영상" desc="만든 숏폼을 보고, 제목·설명을 복사해 직접 올린 뒤 [올렸어요]를 누르세요" />
       <div className="segment shorts-tabs" role="tablist" aria-label="종류" style={{ marginBottom: 16 }}>
-        {[['', { name: '전체' }], ...HUB_TABS].map(([id, k]) => <button key={id || 'all'} type="button" role="tab" aria-selected={kind === id} className={kind === id ? 'on' : ''} onClick={() => setKind(id)}>{k.name}</button>)}
+        {[['', { name: '전체' }], ...HUB_TABS, ['long', { name: '롱폼' }]].map(([id, k]) => <button key={id || 'all'} type="button" role="tab" aria-selected={kind === id} className={kind === id ? 'on' : ''} onClick={() => setKind(id)}>{k.name}</button>)}
       </div>
-      <ShortBoard startJob={startJob} jobs={jobs} kind={kind || null} />
+      {kind === 'long' ? <LongBoard /> : <ShortBoard startJob={startJob} jobs={jobs} kind={kind || null} />}
     </>
   );
 }
@@ -2030,6 +2031,185 @@ function Products({ jobs, naver, categories, hasRules, rootOk, root, engine: def
         {last && !running && <div className="row" style={{ gap: 8, marginTop: 10 }}><button className="btn" onClick={() => go('jobs')}>작업 로그</button></div>}
       </section>
     </>
+  );
+}
+
+// ---- 롱폼(10분 안팎 가로 영상): 고정 주인공 + 썰 대본(챕터별 말투 검수) + 장면 그림 + 음성 + 자막. 설계 docs/superpowers/specs/2026-12-03-롱폼-design.md ----
+const LF_STAGES = { outline: '뼈대', script: '대본', scenes: '장면', images: '그림', voice: '음성', clips: '영상', join: '합치기', meta: '제목·썸네일', done: '완료' };
+const lfProgress = (r) => (r?.stage ? `${LF_STAGES[r.stage] || r.stage}${r.total ? ` ${r.done}/${r.total}` : ''}` : '');
+const fmtLen = (sec) => `${Math.floor(sec / 60)}분 ${String(sec % 60).padStart(2, '0')}초`;
+
+function HeroForm({ hero, onSaved, onCancel }) {
+  const [form, setForm] = useState({ name: hero?.name || '', persona: hero?.persona || '', look: hero?.look || '' });
+  const [file, setFile] = useState(null);
+  const save = async () => {
+    let refPath = '';
+    if (file) refPath = (await api(`/api/upload?batch=${Date.now().toString(36)}&name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file })).path;
+    await post('/api/longform/hero', { ...form, refPath });
+    onSaved();
+  };
+  return (
+    <div className="ap-form">
+      <div className="grid2">
+        <label className="field"><span>이름</span><input value={form.name} maxLength={20} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="예: 바박이" /></label>
+        <label className="field"><span>성격·직업 (대본에 쓰임)</span><input value={form.persona} maxLength={200} onChange={(e) => setForm({ ...form, persona: e.target.value })} placeholder="예: 서른일곱 살 중소기업 대리. 평범하고 순진해서 잘 속는 사람" /></label>
+      </div>
+      <label className="field"><span>외형 (영어, 그림을 그릴 때마다 쓰임)</span>
+        <textarea rows={3} value={form.look} maxLength={600} onChange={(e) => setForm({ ...form, look: e.target.value })} placeholder="예: a chubby bald office worker with a soft peach matte head, big ears, thick eyebrows, small neat mustache, navy polo shirt, yellow lanyard ID card" />
+      </label>
+      <div className="field"><span>기준 그림 (캐릭터 시트 한 장){hero ? ' — 바꾸지 않으려면 비워 두세요' : ''}</span>
+        <input type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => setFile(e.target.files?.[0] || null)} />
+        <small>정면·옆모습·표정이 한 장에 든 그림이 좋습니다. 모든 장면을 이 그림을 보고 그립니다</small>
+      </div>
+      <div className="row" style={{ gap: 8 }}>
+        <Action primary run={save}>저장</Action>
+        {hero && <button className="btn" onClick={onCancel}>취소</button>}
+      </div>
+    </div>
+  );
+}
+
+function Longform({ jobs, startJob, go }) {
+  const [info, load] = useApiData('/api/longform');
+  const [chip, setChip] = useSticky('lf-chip', 'job');
+  const [custom, setCustom] = useSticky('lf-topic', '');
+  const [length, setLength] = useSticky('lf-length', 'normal');
+  const [voice, setVoice] = useSticky('lf-voice', 'calm');
+  const [memo, setMemo] = useSticky('lf-memo', '');
+  const [count, setCount] = useSticky('lf-count', 1);
+  const [editHero, setEditHero] = useState(false);
+  const running = jobs.find((j) => j.type === 'longform' && j.status === 'running');
+  useEffect(() => { load(); }, [load, Boolean(running)]); // eslint-disable-line react-hooks/exhaustive-deps
+  const hero = info?.hero;
+  const L = info?.lengths?.[length];
+  const scenesAvg = L ? Math.round((L.scenes[0] + L.scenes[1]) / 2) : 0;
+  const make = async () => {
+    await startJob({ type: 'longform', chip, topic: custom.trim(), length, voice, memo: memo.trim(), count }, { stay: true });
+    await load();
+  };
+  const resume = (job) => async () => { await post(`/api/jobs/${job.id}/retry`, {}); await load(); };
+  const runs = jobs.filter((j) => j.type === 'longform').slice(0, 6);
+  return (
+    <>
+      <Head title="롱폼" desc="고정 주인공이 나오는 10분 안팎 썰 영상을 만들어 둡니다. 대본은 소리 내어 읽었을 때 자연스러운지 자동으로 검수합니다. 업로드는 직접 하세요" />
+      <section className="panel" data-tour="longform-hero">
+        <h2 className="panel-title">고정 주인공 <span className="tools">{hero && !editHero && <button className="btn" onClick={() => setEditHero(true)}>수정</button>}</span></h2>
+        {info && !hero && <p className="muted">모든 영상의 주인공이 될 캐릭터를 먼저 등록하세요. 이름·성격·외형 설명과 기준 그림 한 장이 필요합니다.</p>}
+        {info && (!hero || editHero) && <HeroForm hero={hero} onSaved={async () => { setEditHero(false); await load(); }} onCancel={() => setEditHero(false)} />}
+        {hero && !editHero && (
+          <div className="lf-hero">
+            <img src={`/api/longform/hero.png?v=${encodeURIComponent(hero.updatedAt)}`} alt={`${hero.name} 기준 그림`} />
+            <div><b>{hero.name}</b><p className="muted" style={{ margin: '4px 0 0' }}>{hero.persona || '성격 설명 없음'}</p></div>
+          </div>
+        )}
+      </section>
+      <section className="panel" data-tour="longform-make">
+        <div className="field"><span>분야</span>
+          <div className="pickchips">
+            {Object.entries(info?.topics || {}).map(([id, name]) => <button key={id} type="button" className={`pickchip${chip === id ? ' on' : ''}`} aria-pressed={chip === id} onClick={() => setChip(id)}>{name}</button>)}
+          </div>
+        </div>
+        <label className="field"><span>주제 직접 입력 (선택)</span><input value={custom} maxLength={200} onChange={(e) => setCustom(e.target.value)} placeholder="비워 두면 위 분야 안에서 AI가 주제를 정합니다" /></label>
+        <div className="grid2">
+          <label className="field"><span>길이</span>
+            <select value={length} onChange={(e) => setLength(e.target.value)}>
+              {Object.entries(info?.lengths || {}).map(([id, l]) => <option key={id} value={id}>{l.name} · 약 {l.minutes}분</option>)}
+            </select>
+          </label>
+          <label className="field"><span>몇 편</span>
+            <select value={count} onChange={(e) => setCount(Number(e.target.value))}>{[1, 2, 3].map((n) => <option key={n} value={n}>{n}편</option>)}</select>
+          </label>
+        </div>
+        <div className="field" data-tour="longform-voice"><span>말투</span>
+          <div className="pickchips">
+            {(info?.voices || []).map((v) => <button key={v.id} type="button" className={`pickchip${voice === v.id ? ' on' : ''}`} aria-pressed={voice === v.id} onClick={() => setVoice(v.id)} title={v.desc}>{v.name}</button>)}
+          </div>
+          <small>{info?.voices?.find((v) => v.id === voice)?.desc}</small>
+        </div>
+        <label className="field"><span>말투 메모 (선택)</span><input value={memo} maxLength={300} onChange={(e) => setMemo(e.target.value)} placeholder="예: 조금 더 건조하게 / 숫자를 더 자주 / 대사를 늘려서" /></label>
+        <div className="row" style={{ gap: 10, alignItems: 'center' }}>
+          <Action primary big loading busy={Boolean(running)} run={make}>지금 만들기</Action>
+          <span className="muted">{running ? `만드는 중 — ${lfProgress(running.result) || '시작'}${running.result?.topic ? ` · ${running.result.topic}` : ''}` : hero ? `${count}편 · 장면 약 ${scenesAvg}개 · 그림 ${scenesAvg}장 · 한 편에 ${Math.round(scenesAvg * 1.1 + 15)}분 안팎(추정)으로 차례로 만듭니다` : '먼저 주인공을 등록하세요'}</span>
+        </div>
+      </section>
+      <section className="panel" data-tour="longform-runs">
+        <h2 className="panel-title">최근 실행</h2>
+        {runs.length ? (
+          <ul className="plain">
+            {runs.map((j) => (
+              <li key={j.id} className="ap-row">
+                <div className="grow">
+                  <Status status={j.status} /> {new Date(j.startedAt).toLocaleString('ko-KR')}
+                  {j.result?.topic && <> · {j.result.topic}</>}
+                  {j.status === 'running' && <span className="muted"> · {lfProgress(j.result)}</span>}
+                  {(j.result?.made || []).map((m) => <div key={m.dir} className="muted" style={{ fontSize: 13 }}>완성: {m.title} ({fmtLen(m.seconds)})</div>)}
+                  {j.result?.warnings > 0 && <div className="warn-line">주의 {j.result.warnings}건 — 만든 영상에서 확인</div>}
+                  {j.error && <div className="warn-line">{j.error}</div>}
+                </div>
+                {j.status === 'failed' && j.result?.dir && <Action run={resume(j)} busy={Boolean(running)}>이어서 만들기</Action>}
+              </li>
+            ))}
+          </ul>
+        ) : <p className="muted">아직 없습니다.</p>}
+        <div className="row" style={{ gap: 8, marginTop: 10 }}>
+          <button className="btn" onClick={() => go('shortlist')}>만든 영상 보기</button>
+          <button className="btn" onClick={() => go('jobs')}>작업 로그</button>
+        </div>
+      </section>
+    </>
+  );
+}
+
+// 만든 영상 → 롱폼 탭
+function LongBoard() {
+  const dialog = useDialog();
+  const [list, load] = useApiData('/api/longform/list');
+  const [playing, setPlaying] = useState('');
+  useEffect(() => { load(); const t = setInterval(load, 20_000); return () => clearInterval(t); }, [load]);
+  const fileUrl = (dir, name, v) => `/api/longform/file?dir=${encodeURIComponent(dir)}&name=${name}&v=${encodeURIComponent(v || '')}`;
+  const copy = async (m) => {
+    const text = `${m.title}\n\n${m.description}\n\n${(m.hashtags || []).map((t) => `#${String(t).replace(/^#/, '')}`).join(' ')}`.trim();
+    try { await navigator.clipboard.writeText(text); await dialog.alert('제목·설명·해시태그를 복사했습니다', '복사'); } catch { await dialog.alert('복사하지 못했습니다. 영상 폴더의 업로드-제목·설명.txt를 열어 보세요', '복사'); }
+  };
+  const remove = async (x) => {
+    if (!(await dialog.confirm({ title: '이 롱폼을 지울까요?', message: `${x.meta?.title || x.topic}\n폴더째 휴지통으로 보냅니다(되살릴 수 있습니다).`, ok: '지우기', danger: true }))) return;
+    await post('/api/longform/delete', { dir: x.dir }); await load();
+  };
+  const mark = async (x) => { await post('/api/longform/uploaded', { dir: x.dir, uploaded: !x.uploaded }); await load(); };
+  if (!list) return <p className="muted">불러오는 중</p>;
+  if (!list.length) return <p className="muted">아직 만든 롱폼이 없습니다. 숏폼 → 롱폼에서 만들어 보세요.</p>;
+  return (
+    <ul className="plain">
+      {list.map((x) => {
+        const m = x.meta;
+        const done = Boolean(m && x.video);
+        return (
+          <li key={x.dir} className="panel lf-card">
+            {done && <img className="lf-thumb" src={fileUrl(x.dir, m.thumbnail || 'thumbnail.png', x.video)} alt="썸네일" />}
+            <div className="grow">
+              <b>{m?.title || x.topic}</b>
+              <div className="muted" style={{ fontSize: 13 }}>
+                {done ? `${fmtLen(m.seconds)} · 장면 ${m.scenes}개 · ${new Date(m.createdAt).toLocaleString('ko-KR')}` : `만드는 중이거나 멈춤 — ${lfProgress(x.status) || '시작 전'}`}
+                {x.uploaded && ' · 올렸어요'}
+              </div>
+              {m?.warnings?.length > 0 && <ul className="warn-line" style={{ margin: '4px 0 0', paddingLeft: 16 }}>{m.warnings.slice(0, 4).map((w, i) => <li key={i}>{w}</li>)}</ul>}
+              {done && (
+                <div className="row" style={{ gap: 6, marginTop: 8 }}>
+                  <button className="btn" onClick={() => setPlaying(playing === x.dir ? '' : x.dir)}>{playing === x.dir ? '닫기' : '영상 보기'}</button>
+                  <a className="btn" href={fileUrl(x.dir, m.thumbnail || 'thumbnail.png', x.video)} download>썸네일 받기</a>
+                  <button className="btn" onClick={() => copy(m)}>제목·설명 복사</button>
+                  <button className="btn" onClick={() => post('/api/open', { path: x.dir })}>폴더 열기</button>
+                  <button className="btn" onClick={() => mark(x)}>{x.uploaded ? '올림 취소' : '올렸어요'}</button>
+                  <button className="btn danger" onClick={() => remove(x)}>삭제</button>
+                </div>
+              )}
+              {!done && <div className="row" style={{ gap: 6, marginTop: 8 }}><button className="btn danger" onClick={() => remove(x)}>삭제</button></div>}
+              {playing === x.dir && <video className="preview" controls autoPlay src={fileUrl(x.dir, 'final.mp4', x.video)} style={{ width: '100%', marginTop: 10, borderRadius: 10 }} />}
+            </div>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 

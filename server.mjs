@@ -29,6 +29,8 @@ import { AUTO_CATS, trendingApi, pickFresh, weekSearchUrl, monthSearchUrl, yearS
 import { googleTrends, celebKeywords, celebPickPrompt, normalizeCelebPicks, isThemeTopic, themeQueriesPrompt } from './celebtrend.mjs';
 import * as autopost from './autopost.mjs';
 import * as products from './products.mjs';
+import * as lf from './longform.mjs';
+import { runLongform } from './longform-run.mjs';
 import { createReadStream } from 'node:fs';
 import { spawn } from 'node:child_process';
 
@@ -129,7 +131,7 @@ function startJob(type, input, work) {
 }
 
 // 끝난 작업을 Windows 알림으로 알린다 (설정에서 끌 수 있다). 누르면 작업 로그가 열린다
-const JOB_NAMES = { extract: 'mp3·mp4 추출', character: '캐릭터 숏폼', autoshorts: '쇼츠 자동화', autopost: '글 자동화', products: '오늘의 상품', write: '글 생성', draft: '임시저장', discover: '수집·추천', shorts: '숏폼 생성', reel: '릴스·쇼츠 생성', render: '숏폼 렌더링', clip: '클립 숏폼', visit: '답방 준비' };
+const JOB_NAMES = { extract: 'mp3·mp4 추출', character: '캐릭터 숏폼', autoshorts: '쇼츠 자동화', autopost: '글 자동화', products: '오늘의 상품', longform: '롱폼', write: '글 생성', draft: '임시저장', discover: '수집·추천', shorts: '숏폼 생성', reel: '릴스·쇼츠 생성', render: '숏폼 렌더링', clip: '클립 숏폼', visit: '답방 준비' };
 function announce(job) {
   if (config.notify === false || !JOB_NAMES[job.type]) return;
   const what = job.input.topic || path.basename(job.input.postDir || job.input.dir || '') || '';
@@ -138,7 +140,7 @@ function announce(job) {
   const body = job.status === 'done'
     ? (job.type === 'discover' ? `추천 주제 ${job.result?.picks ?? 0}개 · ` : ['autopost', 'products'].includes(job.type) ? `임시저장 ${job.result?.made?.length ?? 0}편 · ` : '') + `${minutes}분 걸림. 눌러서 결과 보기`
     : String(job.error || '').slice(0, 120);
-  notify(title, body, `http://localhost:${config.port}/?tab=${job.type === 'discover' ? 'home' : job.type === 'autopost' ? 'autoposts' : job.type === 'products' ? 'products' : 'jobs'}`);
+  notify(title, body, `http://localhost:${config.port}/?tab=${job.type === 'discover' ? 'home' : job.type === 'autopost' ? 'autoposts' : job.type === 'products' ? 'products' : job.type === 'longform' ? 'longform' : 'jobs'}`);
 }
 
 const POST_RE = /^POST_DIR=(.+)$/m;
@@ -428,6 +430,18 @@ async function markAuto(dir) {
   const meta = await readMeta(dir);
   if (meta) await fs.writeFile(path.join(dir, 'meta.json'), JSON.stringify({ ...meta, auto: true }, null, 2));
 }
+// ---- 롱폼(10분 안팎 가로 영상): 고정 주인공은 작업 폴더의 _longform\hero(hero.json + ref.png), 영상은 shorts\롱폼\<날짜>-<제목> ----
+// 설계: docs/superpowers/specs/2026-12-03-롱폼-design.md
+const LONGFORM = () => path.join(SHORTS(), '롱폼');
+const heroDir = () => path.join(curRoot(), '_longform', 'hero');
+async function readHero() {
+  const meta = await fs.readFile(path.join(heroDir(), 'hero.json'), 'utf8').then(parseJson).catch(() => null);
+  const refFile = path.join(heroDir(), 'ref.png');
+  return meta?.name && existsSync(refFile) ? { ...meta, refFile } : null;
+}
+// 롱폼 폴더 바로 아래의 영상 폴더만(그 밖은 거절)
+const inLongform = (dir) => { const rel = path.relative(LONGFORM(), path.resolve(String(dir || ''))); return Boolean(rel) && !rel.startsWith('..') && !path.isAbsolute(rel) && !rel.includes(path.sep); };
+const longformRunning = () => jobs.some((j) => j.type === 'longform' && j.status === 'running');
 function startAutopost(input) {
   if (autoRunning()) throw new Error('글 자동화가 이미 돌고 있습니다');
   const account = naverAccount(input.account || '');
@@ -623,6 +637,41 @@ const jobTypes = {
       if (record(outcome)) break;
     }
     if (!job.result.made.length) throw new Error('임시저장까지 끝낸 글이 없습니다. 작업 로그를 확인하세요');
+    return job.result;
+  },
+  // 롱폼: 주제(비우면 AI가) → 뼈대 → 대본(챕터별 말투 검수) → 장면 → 그림 → 음성 → 영상. 실패하면 같은 폴더로 이어서 만들 수 있다(input.dir)
+  async longform(job, log) {
+    needRoot();
+    const hero = await readHero();
+    if (!hero) throw new Error('고정 주인공이 없습니다. 롱폼 화면에서 먼저 주인공을 등록하세요');
+    const lc = config.longform || {};
+    const tts = { ...ttsOptions(), voice: lc.voice || 'ko-KR-InJoonNeural', rate: lc.rate || '+12%' };
+    await fs.mkdir(LONGFORM(), { recursive: true });
+    job.result = { made: [], dir: '' }; saveJobs();
+    const resume = job.input.dir && inLongform(job.input.dir) && existsSync(path.join(job.input.dir, 'input.json')) ? job.input.dir : '';
+    const count = resume ? 1 : Math.min(lf.MANUAL_MAX_EPISODES, Math.max(1, Number(job.input.count) || 1));
+    for (let n = 0; n < count; n += 1) {
+      let dir = resume, input;
+      if (resume) input = await fs.readFile(path.join(dir, 'input.json'), 'utf8').then(parseJson);
+      else {
+        input = { chip: job.input.chip || '', length: lf.lengthKey(job.input.length), voice: lf.voiceKey(job.input.voice), memo: String(job.input.memo || '').slice(0, 300), topic: String(job.input.topic || '').trim() };
+        if (!input.topic) {
+          log(`[${n + 1}/${count}] 주제 고르는 중`);
+          const avoid = [...(await fs.readdir(LONGFORM()).catch(() => [])).map((d) => d.slice(9)), ...job.result.made.map((m) => m.topic)];
+          const picked = lastJson(await runAI(config, 'codex', lf.topicPrompt({ chip: input.chip, avoid, hints: trendHints() }), { cwd: LONGFORM(), log: () => {} }));
+          input.topic = String(picked?.topic || '').trim();
+          if (!input.topic) throw new Error('주제를 정하지 못했습니다');
+        }
+        dir = freeDir(path.join(LONGFORM(), `${today().replace(/-/g, '')}-${folderTitle(input.topic)}`));
+        await fs.mkdir(dir, { recursive: true });
+        await fs.writeFile(path.join(dir, 'input.json'), JSON.stringify(input, null, 2));
+      }
+      log(`[${n + 1}/${count}] ${input.topic}`);
+      job.result = { ...job.result, dir, topic: input.topic }; saveJobs();
+      const out = await runLongform({ dir, input, hero, config, runAI, lastJson, tts, log,
+        progress: (st) => { job.result = { ...job.result, stage: st.stage, done: st.done, total: st.total, warnings: (st.warnings || []).length }; saveJobs(); } });
+      job.result.made.push({ dir, topic: input.topic, title: out.title, seconds: out.seconds }); saveJobs();
+    }
     return job.result;
   },
   // 오늘의 상품: 쿠팡 링크 + 한줄 소감 줄을 차례로 write 작업으로 돌린다(앞 줄이 실패해도 다음 줄은 진행). 임시저장까지, 발행은 사람이
@@ -1295,6 +1344,91 @@ const routes = {
   },
   // 숏폼 제목 글꼴 미리보기용
   'GET /api/autoshorts': async () => ({ cats: AUTO_CATS, hasKey: Boolean(config.youtubeKey), used: Object.keys(readJson('autoshorts.json', { used: {} }).used).length }),
+  // ---- 롱폼 ----
+  'GET /api/longform': async () => {
+    const hero = await readHero();
+    const lc = config.longform || {};
+    const runs = jobs.filter((j) => j.type === 'longform').slice(0, 8).map((j) => ({ id: j.id, at: j.startedAt, status: j.status, error: j.error || '', count: j.input.count || 1, result: j.result || null }));
+    return {
+      hasRoot: rootOk(curRoot()), hero: hero && { name: hero.name, persona: hero.persona || '', look: hero.look || '', updatedAt: hero.updatedAt || '' },
+      lengths: Object.fromEntries(['short', 'normal', 'long'].map((k) => [k, { name: lf.LENGTHS[k].name, minutes: lf.LENGTHS[k].minutes, chars: lf.LENGTHS[k].chars, scenes: lf.LENGTHS[k].scenes }])),
+      topics: lf.TOPICS, voices: Object.entries(lf.VOICES).map(([id, v]) => ({ id, name: v.name, desc: v.desc })),
+      ttsVoice: lc.voice || 'ko-KR-InJoonNeural', running: longformRunning(), runs
+    };
+  },
+  'GET /api/longform/hero.png': async (req, res) => {
+    const file = path.join(heroDir(), 'ref.png');
+    if (!existsSync(file)) return send(res, 404, { error: 'not found' });
+    res.setHeader('Cache-Control', 'no-cache');
+    send(res, 200, await fs.readFile(file), 'image/png');
+  },
+  // 주인공 등록·수정: 이름·성격(대본용)·외형(영어, 그림용) + 기준 그림 한 장(캐릭터 시트). 그림은 올린 파일(tmp\contentpilot 안)만 받는다
+  'POST /api/longform/hero': async (req) => {
+    const { name, persona = '', look = '', refPath = '' } = await jsonBody(req);
+    const cleanName = String(name || '').trim();
+    if (!cleanName || cleanName.length > 20) throw new Error('주인공 이름은 1~20자로 적어 주세요');
+    if (String(persona).length > 200 || String(look).length > 600) throw new Error('성격은 200자, 외형(영어)은 600자까지입니다');
+    if (!String(look).trim()) throw new Error('외형을 영어로 적어 주세요(그림을 그릴 때 매번 이 설명을 씁니다)');
+    const root = needRoot();
+    const dir = heroDir();
+    await fs.mkdir(dir, { recursive: true });
+    if (refPath) {
+      const uploadRoot = await fs.realpath(path.join(root, 'tmp', 'contentpilot')).catch(() => '');
+      const real = await fs.realpath(refPath).catch(() => '');
+      if (!/\.(jpe?g|png|webp)$/i.test(refPath) || !real || !uploadRoot || !inside(uploadRoot, real)) throw new Error('올린 기준 그림을 찾을 수 없습니다. 다시 올려 주세요');
+      await (await import('sharp')).default(real).png().toFile(path.join(dir, 'ref.png'));
+    } else if (!existsSync(path.join(dir, 'ref.png'))) throw new Error('기준 그림(캐릭터 시트)을 올려 주세요');
+    await fs.writeFile(path.join(dir, 'hero.json'), JSON.stringify({ name: cleanName, persona: String(persona).trim(), look: String(look).trim(), updatedAt: new Date().toISOString() }, null, 2));
+    return { ok: true };
+  },
+  // 만든 롱폼 목록(영상 폴더마다 meta.json 또는 진행 상태)
+  'GET /api/longform/list': async () => {
+    const out = [];
+    for (const name of await fs.readdir(LONGFORM()).catch(() => [])) {
+      const dir = path.join(LONGFORM(), name);
+      if (!(await fs.stat(dir).catch(() => null))?.isDirectory()) continue;
+      const meta = await fs.readFile(path.join(dir, 'meta.json'), 'utf8').then(parseJson).catch(() => null);
+      const status = await fs.readFile(path.join(dir, 'status.json'), 'utf8').then(parseJson).catch(() => null);
+      const input = await fs.readFile(path.join(dir, 'input.json'), 'utf8').then(parseJson).catch(() => null);
+      const video = await fs.stat(path.join(dir, 'final.mp4')).catch(() => null);
+      out.push({ dir, name, meta, status, topic: input?.topic || name.slice(9), video: video ? video.mtime : null, uploaded: meta?.uploaded || null });
+    }
+    return out.sort((a, b) => b.name.localeCompare(a.name));
+  },
+  // 영상·썸네일 보기(Range 지원). 롱폼 폴더 안 정해진 파일만
+  'GET /api/longform/file': async (req, res, url) => {
+    const dir = url.searchParams.get('dir') || '';
+    const name = url.searchParams.get('name') || '';
+    if (!inLongform(dir) || !['final.mp4', 'thumbnail.png', 'thumbnail.jpg'].includes(name)) return send(res, 403, { error: 'forbidden' });
+    const file = path.join(dir, name);
+    const stat = await fs.stat(file).catch(() => null);
+    if (!stat) return send(res, 404, { error: 'not found' });
+    const type = name.endsWith('.mp4') ? 'video/mp4' : name.endsWith('.png') ? 'image/png' : 'image/jpeg';
+    const range = /bytes=(\d*)-(\d*)/.exec(req.headers.range || '');
+    if (!range) { res.writeHead(200, { 'Content-Type': type, 'Content-Length': stat.size, 'Accept-Ranges': 'bytes' }); return createReadStream(file).pipe(res); }
+    const start = Number(range[1] || 0), end = range[2] ? Number(range[2]) : stat.size - 1;
+    res.writeHead(206, { 'Content-Type': type, 'Content-Range': `bytes ${start}-${end}/${stat.size}`, 'Content-Length': end - start + 1, 'Accept-Ranges': 'bytes' });
+    createReadStream(file, { start, end }).pipe(res);
+  },
+  // 사람이 유튜브에 올렸다고 표시한다(주소는 선택). uploaded:false면 되돌림
+  'POST /api/longform/uploaded': async (req) => {
+    const { dir, uploaded, url = '' } = await jsonBody(req);
+    if (!inLongform(dir)) throw new Error('롱폼 폴더가 아닙니다');
+    if (url && !youtubeUrl(url)) throw new Error('유튜브 주소가 아닙니다');
+    const file = path.join(dir, 'meta.json');
+    const meta = parseJson(await fs.readFile(file, 'utf8'));
+    if (uploaded) meta.uploaded = { url: String(url).trim(), at: new Date().toISOString() }; else delete meta.uploaded;
+    await fs.writeFile(file, JSON.stringify(meta, null, 2));
+    return { ok: true };
+  },
+  // 지우기: 영구 삭제가 아니라 휴지통으로. 만드는 중인 폴더는 지우지 않는다
+  'POST /api/longform/delete': async (req) => {
+    const { dir } = await jsonBody(req);
+    if (!inLongform(dir) || !existsSync(dir)) throw new Error('롱폼 폴더가 아니거나 이미 없습니다');
+    if (jobs.some((j) => j.type === 'longform' && j.status === 'running' && j.result?.dir === path.resolve(dir))) throw new Error('지금 만드는 영상은 지울 수 없습니다');
+    await toRecycleBin(dir);
+    return { ok: true };
+  },
   // 글 자동화: 스케줄 목록·오늘 편 수·최근 실행(작업 + 건너뜀). 계정마다 고를 수 있는 분류도 함께 준다
   'GET /api/autoposts': async () => {
     const a = loadAuto(); const date = autopost.dateOf();
@@ -1375,6 +1509,7 @@ const routes = {
     const out = [];
     const dirs = [];
     for (const name of await fs.readdir(SHORTS()).catch(() => [])) {
+      if (name === '롱폼') continue; // 롱폼은 만든 영상의 롱폼 탭이 따로 읽는다(/api/longform/list)
       const d = path.join(SHORTS(), name);
       if (!(await fs.stat(d).catch(() => null))?.isDirectory()) continue;
       // 예전 폴더(shorts 바로 아래)는 그대로, 분류 폴더면 그 안의 편들
@@ -1486,6 +1621,13 @@ const routes = {
     if (type === 'clip') {
       if (!Array.isArray(input.urls || []) || (input.urls || []).length > 3 || (input.urls || []).some((u) => !youtubeUrl(u))) throw new Error('영상 주소는 유튜브 주소로 3개까지 넣어 주세요');
     }
+    if (type === 'longform') {
+      if (longformRunning()) throw new Error('롱폼을 이미 만드는 중입니다. 끝난 뒤에 다시 시작하세요');
+      needRoot();
+      if (!(await readHero())) throw new Error('고정 주인공이 없습니다. 롱폼 화면에서 먼저 주인공을 등록하세요');
+      if (input.dir && !(inLongform(input.dir) && existsSync(path.join(input.dir, 'input.json')))) throw new Error('이어서 만들 롱폼 폴더를 찾을 수 없습니다');
+      if (String(input.topic || '').length > 200 || String(input.memo || '').length > 300) throw new Error('주제는 200자, 말투 메모는 300자까지입니다');
+    }
     if (type === 'products') {
       if (jobs.some((j) => j.type === 'products' && j.status === 'running')) throw new Error('오늘의 상품이 이미 돌고 있습니다. 끝난 뒤에 다시 시작하세요');
       input.items = products.normalizeItems(input.items);
@@ -1594,6 +1736,8 @@ const server = http.createServer(async (req, res) => {
         input = { ...base, ...(note ? { feedback: note } : {}), ...(reviseDir ? { reviseDir } : {}), ...(rewrite ? { rewrite } : {}), ...(typeof wantDraft === 'boolean' ? { draft: wantDraft } : {}) };
       }
       if (['shorts', 'clip'].includes(job.type) && dir && inShorts(dir) && existsSync(dir)) input = { ...job.input, dir };
+      // 롱폼 '다시 하기' = 처음부터가 아니라 같은 폴더에서 이어서(끝난 단계는 건너뜀)
+      if (job.type === 'longform' && job.result?.dir && inLongform(job.result.dir)) input = { ...job.input, dir: job.result.dir };
       const again = mode === 'render' && dir ? startJob('render', { dir }, jobTypes.render) : startJob(job.type, input, jobTypes[job.type]);
       return send(res, 200, again);
     }

@@ -163,6 +163,19 @@ export const TOURS = {
   soon: [
     { title: '곧 나와요', body: ['인스타 자동화·스레드 자동화를 준비하고 있습니다. 카드를 누르면 완성됐을 때 모습을 미리 볼 수 있습니다.'] }
   ],
+  longform: [
+    { title: '롱폼', body: [
+      '고정 주인공이 나오는 **10분 안팎 썰 영상**을 만들어 둡니다. 대본 → 장면 그림 → 음성 → 자막까지 한 번에 하고, 업로드는 직접 합니다.',
+      '한 편에 **1시간 안팎**이 걸립니다(그림이 가장 오래 걸림). 중간에 멈춰도 **이어서 만들기**로 끝난 단계는 건너뜁니다.'
+    ] },
+    { target: 'longform-hero', title: '고정 주인공', body: ['모든 영상에서 썰의 주인공을 맡는 캐릭터입니다. 이름·성격·외형 설명(영어)과 기준 그림 한 장을 등록하면 장면마다 이 그림을 보고 같은 모습으로 그립니다. 사수·동료 같은 조연은 영상마다 새로 나옵니다.'] },
+    { target: 'longform-make', title: '만들기', body: ['분야를 고르고 필요하면 주제를 직접 적으세요. 비워 두면 분야 안에서 AI가 정합니다. 길이는 짧게 6분 / 보통 10분 / 길게 15분입니다.'] },
+    { target: 'longform-voice', title: '말투', body: [
+      '기본은 **담담한 3인칭 평어체**(~였다·~했다)입니다. 챕터마다 쓴 글을 **소리 내어 읽었을 때 어색한지 자동 검수**합니다: 번역투, 접속부사 남발, 이름으로 문장 반복, 같은 끝말 반복, 숫자 부족, 구독·댓글 유도 누락 등.',
+      '걸리면 걸린 곳만 고쳐 다시 씁니다(최대 2번). **말투 메모**에 원하는 느낌을 적으면 가장 우선해서 반영합니다.'
+    ] },
+    { target: 'longform-runs', title: '최근 실행', body: ['단계별 진행(뼈대 → 대본 → 장면 → 그림 → 음성 → 영상 → 합치기)이 보입니다. 실패하면 **이어서 만들기**를 누르세요. 다 만든 영상은 만든 영상 → 롱폼에서 보고 제목·설명을 복사해 올립니다.'] }
+  ],
   products: [
     { title: '오늘의 상품', body: [
       '쿠팡 링크와 한줄 소감만 넣으면 **상품 정보 확인 → 착용샷 → 글 → 임시저장**까지 합니다. 파트너스 고지 문구와 글 끝 링크 카드도 자동으로 넣습니다. 발행은 직접 하세요.',
@@ -238,7 +251,7 @@ export const TOURS = {
 TOURS.topics.push(...TOURS.shortents); // 주제 찾기 화면은 두 탭 안내를 이어서(없는 탭 요소는 가운데에 뜬다)
 TOURS.shorts.push(...TOURS.character);
 // 화면 → 그 화면 안내
-export const TOUR_OF_TAB = { visits: 'visits', auto: 'autoposts', autoposts: 'autoposts', products: 'products', insta: 'soon', threads: 'soon', soon: 'soon', extract: 'extract', shortlist: 'shortlist', topics: 'topics', home: 'home', reward: 'topics', shortents: 'topics', campaigns: 'campaigns', write: 'write', shorts: 'shorts', shortform: 'shorts', reel: 'shorts', clip: 'shorts', character: 'character', autoshorts: 'autoshorts', posts: 'posts', jobs: 'jobs', settings: 'settings' };
+export const TOUR_OF_TAB = { visits: 'visits', auto: 'autoposts', autoposts: 'autoposts', products: 'products', longform: 'longform', insta: 'soon', threads: 'soon', soon: 'soon', extract: 'extract', shortlist: 'shortlist', topics: 'topics', home: 'home', reward: 'topics', shortents: 'topics', campaigns: 'campaigns', write: 'write', shorts: 'shorts', shortform: 'shorts', reel: 'shorts', clip: 'shorts', character: 'character', autoshorts: 'autoshorts', posts: 'posts', jobs: 'jobs', settings: 'settings' };
 
 const GAP = 14, W = 400;
 export function Tour({ steps, onClose, go }) {

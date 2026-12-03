@@ -523,6 +523,12 @@ ul.plain { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .ap-row .grow { flex: 1 1 220px; min-width: 0; }
 .ap-row.off { opacity: .55; }
 .ap-form { margin-top: 16px; padding: 16px; border: 1px solid var(--line); border-radius: 12px; }
+/* 롱폼: 주인공 카드·만든 영상 카드 */
+.lf-hero { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+.lf-hero img { width: min(420px, 100%); border-radius: 12px; border: 1px solid var(--line); }
+.lf-card { display: flex; gap: 14px; align-items: flex-start; flex-wrap: wrap; margin: 0; }
+.lf-card .grow { flex: 1 1 320px; min-width: 0; }
+.lf-thumb { width: min(320px, 100%); border-radius: 10px; border: 1px solid var(--line); display: block; }
 /* 오늘의 상품: 상품 줄·캡처 붙여넣기 칸 */
 .pd-check { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; font-weight: 700; font-size: 14px; }
 .pd-check small { color: var(--muted); font-weight: 400; font-size: 12.5px; }
