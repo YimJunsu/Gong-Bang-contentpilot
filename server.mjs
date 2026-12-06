@@ -430,10 +430,11 @@ async function markAuto(dir) {
   const meta = await readMeta(dir);
   if (meta) await fs.writeFile(path.join(dir, 'meta.json'), JSON.stringify({ ...meta, auto: true }, null, 2));
 }
-// ---- 롱폼(10분 안팎 가로 영상): 고정 주인공은 작업 폴더의 _longform\hero(hero.json + ref.png), 영상은 shorts\롱폼\<날짜>-<제목> ----
-// 설계: docs/superpowers/specs/2026-12-03-롱폼-design.md
+// ---- 롱폼(10분 안팎 가로 영상): 영상은 shorts\롱폼\<날짜>-<제목>(블로그 작업 폴더 안) ----
+// 고정 주인공 바박이는 특정 블로그가 아니라 공방 공용이라 **이 저장소의 characters/babaki/**(hero.json + ref.png + 바박이-설정.md)에 둔다.
+// 오덕이(블로그 마스코트)와는 별개의 캐릭터다. 설계: docs/superpowers/specs/2026-12-03-롱폼-design.md
 const LONGFORM = () => path.join(SHORTS(), '롱폼');
-const heroDir = () => path.join(curRoot(), '_longform', 'hero');
+const heroDir = () => path.join(HERE, 'characters', 'babaki');
 async function readHero() {
   const meta = await fs.readFile(path.join(heroDir(), 'hero.json'), 'utf8').then(parseJson).catch(() => null);
   const refFile = path.join(heroDir(), 'ref.png');
