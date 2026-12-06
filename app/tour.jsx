@@ -147,7 +147,45 @@ export const TOURS = {
     { target: 'extract-list', title: '받은 파일', body: ['**내 기기에 저장**: 지금 보고 있는 기기(PC·휴대폰)로 내려받습니다. 휴대폰은 같은 와이파이에서 이 화면을 열면 됩니다.', '**들어 보기·보기**로 확인하고, 필요 없으면 **삭제**(휴지통으로).'] }
   ],
   soon: [
-    { title: '곧 나와요', body: ['글 자동화·인스타 자동화·스레드 자동화를 준비하고 있습니다. 카드를 누르면 완성됐을 때 모습을 미리 볼 수 있습니다.'] }
+    { title: '곧 나와요', body: ['인스타 자동화·스레드 자동화를 준비하고 있습니다. 카드를 누르면 완성됐을 때 모습을 미리 볼 수 있습니다.'] }
+  ],
+  longform: [
+    { title: '롱폼', body: [
+      '고정 주인공이 나오는 **10분 안팎 썰 영상**을 만들어 둡니다. 대본 → 장면 그림 → 음성 → 자막까지 한 번에 하고, 업로드는 직접 합니다.',
+      '한 편에 **1시간 안팎**이 걸립니다(그림이 가장 오래 걸림). 중간에 멈춰도 **이어서 만들기**로 끝난 단계는 건너뜁니다.'
+    ] },
+    { target: 'longform-hero', title: '고정 주인공', body: ['모든 영상에서 썰의 주인공을 맡는 캐릭터입니다. 이름·성격·외형 설명(영어)과 기준 그림 한 장을 등록하면 장면마다 이 그림을 보고 같은 모습으로 그립니다. 사수·동료 같은 조연은 영상마다 새로 나옵니다.'] },
+    { target: 'longform-make', title: '만들기', body: ['분야를 고르고 필요하면 주제를 직접 적으세요. 비워 두면 분야 안에서 AI가 정합니다. 길이는 짧게 6분 / 보통 10분 / 길게 15분입니다.'] },
+    { target: 'longform-voice', title: '말투', body: [
+      '기본은 **담담한 3인칭 평어체**(~였다·~했다)입니다. 챕터마다 쓴 글을 **소리 내어 읽었을 때 어색한지 자동 검수**합니다: 번역투, 접속부사 남발, 이름으로 문장 반복, 같은 끝말 반복, 숫자 부족, 구독·댓글 유도 누락 등.',
+      '걸리면 걸린 곳만 고쳐 다시 씁니다(최대 2번). **말투 메모**에 원하는 느낌을 적으면 가장 우선해서 반영합니다.'
+    ] },
+    { target: 'longform-runs', title: '최근 실행', body: ['단계별 진행(뼈대 → 대본 → 장면 → 그림 → 음성 → 영상 → 합치기)이 보입니다. 실패하면 **이어서 만들기**를 누르세요. 다 만든 영상은 만든 영상 → 롱폼에서 보고 제목·설명을 복사해 올립니다.'] }
+  ],
+  products: [
+    { title: '오늘의 상품', body: [
+      '쿠팡 링크와 한줄 소감만 넣으면 **상품 정보 확인 → 착용샷 → 글 → 임시저장**까지 합니다. 파트너스 고지 문구와 글 끝 링크 카드도 자동으로 넣습니다. 발행은 직접 하세요.',
+      '한 줄이 상품 하나입니다. **상품 추가**로 줄을 늘리고 **모두 생성**을 누르면 차례로 한 편씩 씁니다(한 편에 12분쯤).'
+    ] },
+    { target: 'products-row', title: '상품 한 줄', body: [
+      '**쿠팡 링크**는 필수입니다. 글 쓰는 AI가 링크를 열어 상품명·가격·옵션을 확인합니다.',
+      '**직접 써 봤어요**를 체크하면 한줄 소감을 제 경험으로 씁니다. 체크하지 않으면 후기에서 본 반응 정도로만 쓰고, 직접 입어 본 것처럼 쓰지 않습니다.',
+      '쿠팡이 AI의 링크 열기를 막으면 **캡처**가 필요합니다. 칸을 누르고 Ctrl+V로 붙여넣으세요(최대 4장). 다른 구매자의 후기 화면은 글에 싣지 않고 참고만 합니다.'
+    ] },
+    { target: 'products-run', title: '모두 생성', body: ['줄마다 진행 상태가 보입니다. 앞 줄이 실패해도 다음 줄은 계속 씁니다. 다 쓴 글은 줄 아래 제목을 눌러 미리보고, 네이버 임시저장함에서 확인해 발행하세요.'] }
+  ],
+  autoposts: [
+    { title: '글 자동화', body: [
+      '핫 키워드·숏텐츠에서 AI가 주제를 골라 **글 쓰기 → 임시저장**까지 해 둡니다. **발행은 직접** 하세요. 한 편에 12분쯤 걸립니다.',
+      '이 프로그램이 **켜져 있을 때만** 돕니다. 꺼져 있던 시각은 따라잡지 않고 건너뜁니다.'
+    ] },
+    { target: 'autopost-now', title: '지금 자동으로 쓰기', body: ['설정 없이 바로 씁니다. 편 수(1~5)를 고르면 기본 계정에서 모든 분류, 핫 키워드와 숏텐츠를 모두 보고 주제가 겹치지 않게 차례로 씁니다. 하루 상한은 무시하지만 오늘 편 수에는 셉니다.', '쓰는 중에는 새 실행을 시작할 수 없습니다. 끝나면 다시 누르세요.'] },
+    { target: 'autopost-schedules', title: '스케줄', body: [
+      '시각마다 **계정·요일·분류·출처·편 수**를 따로 정합니다. 줄의 **지금 실행**은 시각을 기다리지 않고 그 설정으로 바로 돌립니다.',
+      '**하루 상한**(계정마다)을 넘으면 그날 스케줄은 건너뜁니다. 연속 3번 실패해도 그날은 멈추고 알림이 옵니다.',
+      '주제는 AI가 고르되, 이미 쓴 글과 겹치거나 사생활·루머·사건사고 주제는 뺍니다.'
+    ] },
+    { target: 'autopost-recent', title: '최근 실행', body: ['쓴 글 제목을 누르면 미리보기가 열립니다. 건너뛴 이유도 여기 남습니다. 글은 네이버 임시저장함에서 확인하고 직접 발행하세요.'] }
   ],
   shorts: [
     { title: '썰 만들기', body: ['썰 주제를 넣거나 더쿠·네이트판 등에서 읽은 글을 붙여 넣고, 말투·길이를 고른 뒤 **만들기 시작**. 칸을 비우면 요즘 화제에서 AI가 주제를 고릅니다.', '대본 → 장면마다 실사 사진 → 목소리·자막 영상까지 만듭니다. 다 만든 편은 **만든 영상**에서 봅니다.'] },
@@ -192,7 +230,7 @@ export const TOURS = {
 };
 TOURS.topics.push(...TOURS.shortents); // 주제 찾기 화면은 두 탭 안내를 이어서(없는 탭 요소는 가운데에 뜬다)
 // 화면 → 그 화면 안내
-export const TOUR_OF_TAB = { visits: 'visits', auto: 'soon', insta: 'soon', threads: 'soon', soon: 'soon', extract: 'extract', shortlist: 'shortlist', topics: 'topics', home: 'home', reward: 'topics', shortents: 'topics', campaigns: 'campaigns', write: 'write', ssul: 'shorts', shorts: 'shorts', shortform: 'shorts', reel: 'shorts', clip: 'shorts', character: 'shorts', autoshorts: 'shorts', posts: 'posts', jobs: 'jobs', settings: 'settings' };
+export const TOUR_OF_TAB = { visits: 'visits', auto: 'autoposts', autoposts: 'autoposts', products: 'products', longform: 'longform', insta: 'soon', threads: 'soon', soon: 'soon', extract: 'extract', shortlist: 'shortlist', topics: 'topics', home: 'home', reward: 'topics', shortents: 'topics', campaigns: 'campaigns', write: 'write', ssul: 'shorts', shorts: 'shorts', shortform: 'shorts', reel: 'shorts', clip: 'shorts', character: 'shorts', autoshorts: 'shorts', posts: 'posts', jobs: 'jobs', settings: 'settings' };
 
 const GAP = 14, W = 400;
 export function Tour({ steps, onClose, go }) {

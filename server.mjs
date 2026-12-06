@@ -23,6 +23,10 @@ import { ssulPrompt, validateReel, validateImages } from './reel.mjs';
 import { createCampaignService } from './campaigns.mjs';
 import { youtubeUrl, extract, EXTRACT_FORMATS } from './ytdl.mjs';
 import { networkSettings } from './network.mjs';
+import * as autopost from './autopost.mjs';
+import * as products from './products.mjs';
+import * as lf from './longform.mjs';
+import { runLongform } from './longform-run.mjs';
 import { createReadStream } from 'node:fs';
 import { spawn } from 'node:child_process';
 
@@ -123,16 +127,16 @@ function startJob(type, input, work) {
 }
 
 // 끝난 작업을 Windows 알림으로 알린다 (설정에서 끌 수 있다). 누르면 작업 로그가 열린다
-const JOB_NAMES = { extract: 'mp3·mp4 추출', write: '글 생성', draft: '임시저장', discover: '수집·추천', reel: '썰 숏폼 생성', render: '숏폼 렌더링', visit: '답방 준비' };
+const JOB_NAMES = { extract: 'mp3·mp4 추출', autopost: '글 자동화', products: '오늘의 상품', longform: '롱폼', write: '글 생성', draft: '임시저장', discover: '수집·추천', reel: '썰 숏폼 생성', render: '숏폼 렌더링', visit: '답방 준비' };
 function announce(job) {
   if (config.notify === false || !JOB_NAMES[job.type]) return;
   const what = job.input.topic || path.basename(job.input.postDir || job.input.dir || '') || '';
   const minutes = Math.max(1, Math.round((Date.parse(job.endedAt) - Date.parse(job.startedAt)) / 60000));
   const title = `${JOB_NAMES[job.type]} ${job.status === 'done' ? '완료' : '실패'}${what ? ` · ${what}` : ''}`;
   const body = job.status === 'done'
-    ? (job.type === 'discover' ? `추천 주제 ${job.result?.picks ?? 0}개 · ` : '') + `${minutes}분 걸림. 눌러서 결과 보기`
+    ? (job.type === 'discover' ? `추천 주제 ${job.result?.picks ?? 0}개 · ` : ['autopost', 'products'].includes(job.type) ? `임시저장 ${job.result?.made?.length ?? 0}편 · ` : '') + `${minutes}분 걸림. 눌러서 결과 보기`
     : String(job.error || '').slice(0, 120);
-  notify(title, body, `http://localhost:${config.port}/?tab=${job.type === 'discover' ? 'home' : 'jobs'}`);
+  notify(title, body, `http://localhost:${config.port}/?tab=${job.type === 'discover' ? 'home' : job.type === 'autopost' ? 'autoposts' : job.type === 'products' ? 'products' : job.type === 'longform' ? 'longform' : 'jobs'}`);
 }
 
 const POST_RE = /^POST_DIR=(.+)$/m;
@@ -315,6 +319,36 @@ function trendHints() {
   return [...keywords, ...shortTitles];
 }
 
+// ---- 글 자동화: 스케줄·기록은 data/autopost.json (config가 아니라서 설정 화면이 오래된 값으로 덮어쓰지 못한다) ----
+// 읽고 고쳐 바로 저장하는 짧은 동기 구간에서만 쓴다(await를 사이에 끼우지 않는다)
+const loadAuto = () => ({ ...autopost.emptyStore(), ...readJson('autopost.json', {}) });
+const saveAuto = (a) => writeJson('autopost.json', a);
+const autoRunning = () => jobs.some((j) => j.type === 'autopost' && j.status === 'running');
+const addSkip = (a, s, why) => { a.skips = [{ at: new Date().toISOString(), id: s.id, time: s.time, why }, ...(a.skips || [])].slice(0, 20); console.log(`글 자동화 건너뜀 ${s.time}: ${why}`); };
+// 자동으로 쓴 글 표시(meta.json auto:true). 검증기는 필수 키만 보므로 키가 더 있어도 통과한다
+async function markAuto(dir) {
+  const meta = await readMeta(dir);
+  if (meta) await fs.writeFile(path.join(dir, 'meta.json'), JSON.stringify({ ...meta, auto: true }, null, 2));
+}
+// ---- 롱폼(10분 안팎 가로 영상): 고정 주인공은 작업 폴더의 _longform\hero(hero.json + ref.png), 영상은 shorts\롱폼\<날짜>-<제목> ----
+// 설계: docs/superpowers/specs/2026-12-03-롱폼-design.md
+const LONGFORM = () => path.join(SHORTS(), '롱폼');
+const heroDir = () => path.join(curRoot(), '_longform', 'hero');
+async function readHero() {
+  const meta = await fs.readFile(path.join(heroDir(), 'hero.json'), 'utf8').then(parseJson).catch(() => null);
+  const refFile = path.join(heroDir(), 'ref.png');
+  return meta?.name && existsSync(refFile) ? { ...meta, refFile } : null;
+}
+// 롱폼 폴더 바로 아래의 영상 폴더만(그 밖은 거절)
+const inLongform = (dir) => { const rel = path.relative(LONGFORM(), path.resolve(String(dir || ''))); return Boolean(rel) && !rel.startsWith('..') && !path.isAbsolute(rel) && !rel.includes(path.sep); };
+const longformRunning = () => jobs.some((j) => j.type === 'longform' && j.status === 'running');
+function startAutopost(input) {
+  if (autoRunning()) throw new Error('글 자동화가 이미 돌고 있습니다');
+  const account = naverAccount(input.account || '');
+  needRoot(rootOf(account));
+  return startJob('autopost', { ...input, account: account.id }, jobTypes.autopost);
+}
+
 const jobTypes = {
   async extract(job, log) {
     const { url, format } = job.input;
@@ -368,6 +402,118 @@ const jobTypes = {
     if (script.layout === 'clip' || script.kind === 'character') throw new Error('예전 숏폼 형식은 지워졌습니다(썰만 다시 렌더링할 수 있습니다)');
     return { dir: job.input.dir, video: await renderShort(job.input.dir, script, { tts: ttsOptions(), log }) };
   },
+  // 글 자동화: 핫 키워드·숏텐츠에서 AI가 주제를 골라 → 글 쓰기 → 임시저장을 한 편씩 차례로. 발행은 하지 않는다(사람이)
+  // 설계: docs/superpowers/specs/2026-12-01-글-자동화-design.md
+  async autopost(job, log) {
+    const { sources, categories = [], count = 1 } = job.input;
+    const account = naverAccount(job.input.account || '');
+    const root = needRoot(rootOf(account));
+    const engine = job.input.engine || config.engine;
+    const date = autopost.dateOf();
+    job.result = { made: [], failed: [] }; saveJobs();
+    // 한 편의 결과를 기록한다(하루 편 수·연속 실패). 연속 실패 한도에 닿아 오늘 멈추면 true
+    const record = (outcome) => {
+      const a = loadAuto(); const { stopped } = autopost.recordPost(a, date, account.id, outcome); saveAuto(a);
+      if (stopped) { log(`연속 ${autopost.FAIL_LIMIT}번 실패 — 오늘 스케줄을 멈춥니다(내일 0시에 풀림)`); if (config.notify !== false) notify('글 자동화 멈춤', `연속 ${autopost.FAIL_LIMIT}번 실패해서 오늘 스케줄을 멈췄습니다`, `http://localhost:${config.port}/?tab=autoposts`); }
+      return stopped;
+    };
+    if (!state.accounts[account.id]?.loggedIn) log('주의: 네이버 로그인이 확인되지 않았습니다 — 글은 쓰지만 임시저장이 실패할 수 있습니다');
+    let picks;
+    try {
+      // 후보를 최신으로. 핫 키워드는 6시간 안에 받은 것이면 그대로 쓴다(받을 때마다 브라우저가 열린다)
+      if (sources.includes('shortents')) await refreshShortents().catch((e) => log(`숏텐츠를 새로 받지 못함: ${e.message} — 저장된 것을 씁니다`));
+      if (sources.includes('hot') && defaultSession()?.loggedIn && Date.now() - (Date.parse(readJson('hotkeywords.json', {}).fetchedAt || 0) || 0) > HOT_EVERY) {
+        await refreshHot().catch((e) => log(`핫 키워드를 새로 받지 못함: ${e.message} — 저장된 것을 씁니다`));
+      }
+      const cands = autopost.candidates({ hot: readJson('hotkeywords.json', null), shortents: readJson('shortents.json', null) }, sources);
+      if (!cands.length) throw new Error('주제 후보가 없습니다. 핫 키워드(네이버 로그인 필요)나 숏텐츠가 비어 있습니다');
+      log(`후보 ${cands.length}개 (${sources.map((s) => autopost.SOURCES[s]).join('·')})`);
+      const posts = await listPosts(root);
+      const titles = posts.map((p) => p.title);
+      const known = categoriesOf(posts).filter((c) => c.id);
+      const a = loadAuto();
+      log(`${engine}로 주제 고르는 중`);
+      const raw = lastJson(await runAI(config, engine, autopost.pickPrompt({ cands, titles, avoid: a.picked, cats: categories.length ? known.filter((c) => categories.includes(c.id)) : known, count, hasRules: hasRules(root) }), { cwd: root, log: () => {} }));
+      picks = autopost.normalizePicks(raw, { cands, allowed: categories, known: known.map((c) => c.id), titles, avoid: a.picked, used: a.used, limit: count });
+      if (!picks.length) throw new Error('쓸 만한 주제를 고르지 못했습니다(이미 쓴 글과 겹치거나 AI 답이 맞지 않음)');
+    } catch (e) { record('failed'); throw e; }
+    for (const [i, pick] of picks.entries()) {
+      const a = loadAuto(); autopost.rememberPicks(a, [pick], date); saveAuto(a); // 실패해도 같은 후보를 또 고르지 않는다
+      log(`[${i + 1}/${picks.length}] ${pick.topic}${pick.why ? ` — ${pick.why}` : ''}`);
+      const notes = pick.source === 'hot'
+        ? `네이버 어드바이저 주제별 인기유입검색어 ${pick.label} — 이 검색어로 들어오는 사람이 찾는 내용을 정확히 담아라`
+        : `네이버 숏텐츠 [${pick.shortentsCategory}] 주제`;
+      const child = startJob('write', { topic: pick.topic, category: pick.category, notes, engine, files: [], draft: true, account: account.id, auto: true,
+        ...(pick.source === 'hot' ? { hotKeyword: pick.hotKeyword } : { shortentsId: pick.shortentsId, sourceUrl: pick.sourceUrl }) }, jobTypes.write);
+      await child.wait;
+      const postDir = child.result?.postDir && existsSync(child.result.postDir) ? child.result.postDir : '';
+      if (postDir) await markAuto(postDir).catch((e) => log(`  자동 표시를 못 남김: ${e.message}`));
+      const outcome = child.status === 'done' ? 'ok' : postDir ? 'half' : 'failed';
+      const row = { topic: pick.topic, job: child.id, ...(postDir ? { postDir } : {}), ...(child.error ? { why: child.error } : {}) };
+      (outcome === 'ok' ? job.result.made : job.result.failed).push(row); saveJobs();
+      log(`  ${outcome === 'ok' ? '임시저장까지 완료' : outcome === 'half' ? `글은 썼지만 임시저장 실패: ${child.error}` : `실패: ${child.error}`}`);
+      if (record(outcome)) break;
+    }
+    if (!job.result.made.length) throw new Error('임시저장까지 끝낸 글이 없습니다. 작업 로그를 확인하세요');
+    return job.result;
+  },
+  // 롱폼: 주제(비우면 AI가) → 뼈대 → 대본(챕터별 말투 검수) → 장면 → 그림 → 음성 → 영상. 실패하면 같은 폴더로 이어서 만들 수 있다(input.dir)
+  async longform(job, log) {
+    needRoot();
+    const hero = await readHero();
+    if (!hero) throw new Error('고정 주인공이 없습니다. 롱폼 화면에서 먼저 주인공을 등록하세요');
+    const lc = config.longform || {};
+    const tts = { ...ttsOptions(), voice: lc.voice || 'ko-KR-InJoonNeural', rate: lc.rate || '+12%' };
+    await fs.mkdir(LONGFORM(), { recursive: true });
+    job.result = { made: [], dir: '' }; saveJobs();
+    const resume = job.input.dir && inLongform(job.input.dir) && existsSync(path.join(job.input.dir, 'input.json')) ? job.input.dir : '';
+    const count = resume ? 1 : Math.min(lf.MANUAL_MAX_EPISODES, Math.max(1, Number(job.input.count) || 1));
+    for (let n = 0; n < count; n += 1) {
+      let dir = resume, input;
+      if (resume) input = await fs.readFile(path.join(dir, 'input.json'), 'utf8').then(parseJson);
+      else {
+        input = { chip: job.input.chip || '', length: lf.lengthKey(job.input.length), voice: lf.voiceKey(job.input.voice), memo: String(job.input.memo || '').slice(0, 300), topic: String(job.input.topic || '').trim() };
+        if (!input.topic) {
+          log(`[${n + 1}/${count}] 주제 고르는 중`);
+          const avoid = [...(await fs.readdir(LONGFORM()).catch(() => [])).map((d) => d.slice(9)), ...job.result.made.map((m) => m.topic)];
+          const picked = lastJson(await runAI(config, 'codex', lf.topicPrompt({ chip: input.chip, avoid, hints: trendHints() }), { cwd: LONGFORM(), log: () => {} }));
+          input.topic = String(picked?.topic || '').trim();
+          if (!input.topic) throw new Error('주제를 정하지 못했습니다');
+        }
+        dir = freeDir(path.join(LONGFORM(), `${today().replace(/-/g, '')}-${folderTitle(input.topic)}`));
+        await fs.mkdir(dir, { recursive: true });
+        await fs.writeFile(path.join(dir, 'input.json'), JSON.stringify(input, null, 2));
+      }
+      log(`[${n + 1}/${count}] ${input.topic}`);
+      job.result = { ...job.result, dir, topic: input.topic }; saveJobs();
+      const out = await runLongform({ dir, input, hero, config, runAI, lastJson, tts, log,
+        progress: (st) => { job.result = { ...job.result, stage: st.stage, done: st.done, total: st.total, warnings: (st.warnings || []).length }; saveJobs(); } });
+      job.result.made.push({ dir, topic: input.topic, title: out.title, seconds: out.seconds }); saveJobs();
+    }
+    return job.result;
+  },
+  // 오늘의 상품: 쿠팡 링크 + 한줄 소감 줄을 차례로 write 작업으로 돌린다(앞 줄이 실패해도 다음 줄은 진행). 임시저장까지, 발행은 사람이
+  // 설계: docs/superpowers/specs/2026-12-01-오늘의상품-design.md
+  async products(job, log) {
+    const account = naverAccount(job.input.account || '');
+    needRoot(rootOf(account));
+    const engine = job.input.engine || config.engine;
+    const items = job.input.items;
+    job.result = { made: [], failed: [] }; saveJobs();
+    for (const [i, item] of items.entries()) {
+      log(`[${i + 1}/${items.length}] ${item.url}`);
+      // 쿠팡 링크는 links로 넘기지 않는다 — 서버의 화면 읽기는 쿠팡에서 Access Denied로 막혀 쓸모없는 글자만 들어간다. 글 쓰는 AI가 직접 열게 요청사항에 적는다
+      const child = startJob('write', { topic: products.productTopic(item), category: job.input.category || '', notes: products.productNotes(item), engine, files: item.files, draft: true, account: account.id, product: true }, jobTypes.write);
+      await child.wait;
+      const postDir = child.result?.postDir && existsSync(child.result.postDir) ? child.result.postDir : '';
+      const title = postDir ? (await readMeta(postDir))?.title || '' : '';
+      const row = { url: item.url, job: child.id, ...(title ? { title } : {}), ...(postDir ? { postDir } : {}), ...(child.error ? { why: child.error } : {}) };
+      (child.status === 'done' ? job.result.made : job.result.failed).push(row); saveJobs();
+      log(`  ${child.status === 'done' ? `임시저장까지 완료${title ? `: ${title}` : ''}` : postDir ? `글은 썼지만 임시저장 실패: ${child.error}` : `실패: ${child.error}`}`);
+    }
+    if (!job.result.made.length) throw new Error('임시저장까지 끝낸 글이 없습니다. 작업 로그를 확인하세요');
+    return job.result;
+  },
   async write(job, log) {
     const since = Date.now() - 5000;
     const engine = job.input.engine || config.engine;
@@ -398,6 +544,9 @@ const jobTypes = {
     }
     log(`${engine} 실행 · 주제: ${job.input.topic}`);
     const output = await runAI(config, engine, writePrompt({ ...job.input, reviseDir: inPlace ? job.input.reviseDir : '', root, sourceText, linkTexts }), { cwd: root, log });
+    // 상품 정보를 못 읽었을 때처럼 AI가 글을 만들지 않고 이유만 돌려준 경우(FAIL: …) — 엉뚱한 새 폴더를 글로 착각하지 않게 바로 실패로 한다
+    const refusal = !POST_RE.test(output) && output.match(/^FAIL:\s*(.+)$/m);
+    if (refusal) throw new Error(refusal[1].trim());
     const postDir = output.match(POST_RE)?.[1]?.trim().replace(/^`|`$/g, '') || (inPlace ? job.input.reviseDir : await newestPostSince(since, root));
     if (!postDir || !existsSync(postDir)) throw new Error('게시물 폴더를 찾지 못했습니다');
     log(`게시물 폴더: ${postDir}`);
@@ -830,10 +979,140 @@ const routes = {
     return { ok: true };
   },
   // 숏폼 제목 글꼴 미리보기용
+  // ---- 롱폼 ----
+  'GET /api/longform': async () => {
+    const hero = await readHero();
+    const lc = config.longform || {};
+    const runs = jobs.filter((j) => j.type === 'longform').slice(0, 8).map((j) => ({ id: j.id, at: j.startedAt, status: j.status, error: j.error || '', count: j.input.count || 1, result: j.result || null }));
+    return {
+      hasRoot: rootOk(curRoot()), hero: hero && { name: hero.name, persona: hero.persona || '', look: hero.look || '', updatedAt: hero.updatedAt || '' },
+      lengths: Object.fromEntries(['short', 'normal', 'long'].map((k) => [k, { name: lf.LENGTHS[k].name, minutes: lf.LENGTHS[k].minutes, chars: lf.LENGTHS[k].chars, scenes: lf.LENGTHS[k].scenes }])),
+      topics: lf.TOPICS, voices: Object.entries(lf.VOICES).map(([id, v]) => ({ id, name: v.name, desc: v.desc })),
+      ttsVoice: lc.voice || 'ko-KR-InJoonNeural', running: longformRunning(), runs
+    };
+  },
+  'GET /api/longform/hero.png': async (req, res) => {
+    const file = path.join(heroDir(), 'ref.png');
+    if (!existsSync(file)) return send(res, 404, { error: 'not found' });
+    res.setHeader('Cache-Control', 'no-cache');
+    send(res, 200, await fs.readFile(file), 'image/png');
+  },
+  // 주인공 등록·수정: 이름·성격(대본용)·외형(영어, 그림용) + 기준 그림 한 장(캐릭터 시트). 그림은 올린 파일(tmp\contentpilot 안)만 받는다
+  'POST /api/longform/hero': async (req) => {
+    const { name, persona = '', look = '', refPath = '' } = await jsonBody(req);
+    const cleanName = String(name || '').trim();
+    if (!cleanName || cleanName.length > 20) throw new Error('주인공 이름은 1~20자로 적어 주세요');
+    if (String(persona).length > 200 || String(look).length > 600) throw new Error('성격은 200자, 외형(영어)은 600자까지입니다');
+    if (!String(look).trim()) throw new Error('외형을 영어로 적어 주세요(그림을 그릴 때 매번 이 설명을 씁니다)');
+    const root = needRoot();
+    const dir = heroDir();
+    await fs.mkdir(dir, { recursive: true });
+    if (refPath) {
+      const uploadRoot = await fs.realpath(path.join(root, 'tmp', 'contentpilot')).catch(() => '');
+      const real = await fs.realpath(refPath).catch(() => '');
+      if (!/\.(jpe?g|png|webp)$/i.test(refPath) || !real || !uploadRoot || !inside(uploadRoot, real)) throw new Error('올린 기준 그림을 찾을 수 없습니다. 다시 올려 주세요');
+      await (await import('sharp')).default(real).png().toFile(path.join(dir, 'ref.png'));
+    } else if (!existsSync(path.join(dir, 'ref.png'))) throw new Error('기준 그림(캐릭터 시트)을 올려 주세요');
+    await fs.writeFile(path.join(dir, 'hero.json'), JSON.stringify({ name: cleanName, persona: String(persona).trim(), look: String(look).trim(), updatedAt: new Date().toISOString() }, null, 2));
+    return { ok: true };
+  },
+  // 만든 롱폼 목록(영상 폴더마다 meta.json 또는 진행 상태)
+  'GET /api/longform/list': async () => {
+    const out = [];
+    for (const name of await fs.readdir(LONGFORM()).catch(() => [])) {
+      const dir = path.join(LONGFORM(), name);
+      if (!(await fs.stat(dir).catch(() => null))?.isDirectory()) continue;
+      const meta = await fs.readFile(path.join(dir, 'meta.json'), 'utf8').then(parseJson).catch(() => null);
+      const status = await fs.readFile(path.join(dir, 'status.json'), 'utf8').then(parseJson).catch(() => null);
+      const input = await fs.readFile(path.join(dir, 'input.json'), 'utf8').then(parseJson).catch(() => null);
+      const video = await fs.stat(path.join(dir, 'final.mp4')).catch(() => null);
+      out.push({ dir, name, meta, status, topic: input?.topic || name.slice(9), video: video ? video.mtime : null, uploaded: meta?.uploaded || null });
+    }
+    return out.sort((a, b) => b.name.localeCompare(a.name));
+  },
+  // 영상·썸네일 보기(Range 지원). 롱폼 폴더 안 정해진 파일만
+  'GET /api/longform/file': async (req, res, url) => {
+    const dir = url.searchParams.get('dir') || '';
+    const name = url.searchParams.get('name') || '';
+    if (!inLongform(dir) || !['final.mp4', 'thumbnail.png', 'thumbnail.jpg'].includes(name)) return send(res, 403, { error: 'forbidden' });
+    const file = path.join(dir, name);
+    const stat = await fs.stat(file).catch(() => null);
+    if (!stat) return send(res, 404, { error: 'not found' });
+    const type = name.endsWith('.mp4') ? 'video/mp4' : name.endsWith('.png') ? 'image/png' : 'image/jpeg';
+    const range = /bytes=(\d*)-(\d*)/.exec(req.headers.range || '');
+    if (!range) { res.writeHead(200, { 'Content-Type': type, 'Content-Length': stat.size, 'Accept-Ranges': 'bytes' }); return createReadStream(file).pipe(res); }
+    const start = Number(range[1] || 0), end = range[2] ? Number(range[2]) : stat.size - 1;
+    res.writeHead(206, { 'Content-Type': type, 'Content-Range': `bytes ${start}-${end}/${stat.size}`, 'Content-Length': end - start + 1, 'Accept-Ranges': 'bytes' });
+    createReadStream(file, { start, end }).pipe(res);
+  },
+  // 사람이 유튜브에 올렸다고 표시한다(주소는 선택). uploaded:false면 되돌림
+  'POST /api/longform/uploaded': async (req) => {
+    const { dir, uploaded, url = '' } = await jsonBody(req);
+    if (!inLongform(dir)) throw new Error('롱폼 폴더가 아닙니다');
+    if (url && !youtubeUrl(url)) throw new Error('유튜브 주소가 아닙니다');
+    const file = path.join(dir, 'meta.json');
+    const meta = parseJson(await fs.readFile(file, 'utf8'));
+    if (uploaded) meta.uploaded = { url: String(url).trim(), at: new Date().toISOString() }; else delete meta.uploaded;
+    await fs.writeFile(file, JSON.stringify(meta, null, 2));
+    return { ok: true };
+  },
+  // 지우기: 영구 삭제가 아니라 휴지통으로. 만드는 중인 폴더는 지우지 않는다
+  'POST /api/longform/delete': async (req) => {
+    const { dir } = await jsonBody(req);
+    if (!inLongform(dir) || !existsSync(dir)) throw new Error('롱폼 폴더가 아니거나 이미 없습니다');
+    if (jobs.some((j) => j.type === 'longform' && j.status === 'running' && j.result?.dir === path.resolve(dir))) throw new Error('지금 만드는 영상은 지울 수 없습니다');
+    await toRecycleBin(dir);
+    return { ok: true };
+  },
+  // 글 자동화: 스케줄 목록·오늘 편 수·최근 실행(작업 + 건너뜀). 계정마다 고를 수 있는 분류도 함께 준다
+  'GET /api/autoposts': async () => {
+    const a = loadAuto(); const date = autopost.dateOf();
+    const accounts = [];
+    for (const acc of naverAccounts()) {
+      const root = rootOf(acc);
+      accounts.push({ id: acc.id, name: acc.name, blogId: acc.blogId || '', loggedIn: Boolean(state.accounts[acc.id]?.loggedIn),
+        categories: rootOk(root) ? categoriesOf(await listPosts(root)).filter((c) => c.id).map(({ id, name }) => ({ id, name })) : [] });
+    }
+    const runs = jobs.filter((j) => j.type === 'autopost').slice(0, 10).map((j) => ({ kind: 'job', at: j.startedAt, id: j.id, status: j.status, manual: Boolean(j.input.manual), time: j.input.scheduleTime || '', made: j.result?.made || [], failed: j.result?.failed || [], error: j.error || '' }));
+    const skips = (a.skips || []).map((s) => ({ kind: 'skip', ...s }));
+    return {
+      schedules: a.schedules, dailyMax: a.dailyMax, date, stopped: autopost.isStopped(a, date), fails: a.fails, failLimit: autopost.FAIL_LIMIT,
+      counts: a.counts?.[date] || {}, running: autoRunning(), defaultAccount: defaultNaverOf()?.id || '', accounts,
+      recent: [...runs, ...skips].sort((x, y) => String(y.at).localeCompare(String(x.at))).slice(0, 12)
+    };
+  },
+  'POST /api/autoposts/save': async (req) => {
+    const raw = await jsonBody(req);
+    const a = loadAuto();
+    const old = a.schedules.find((s) => s.id === raw.id);
+    if (raw.id && !old) throw new Error('없는 스케줄입니다');
+    if (!old && a.schedules.length >= 20) throw new Error('스케줄은 20개까지 만들 수 있습니다');
+    if (raw.account) naverAccountOrNone(raw.account); // 지워진 계정이면 여기서 멈춘다
+    const next = autopost.normalizeSchedule(raw, old?.id);
+    a.schedules = old ? a.schedules.map((s) => (s.id === old.id ? next : s)) : [...a.schedules, next];
+    saveAuto(a);
+    return next;
+  },
+  'POST /api/autoposts/delete': async (req) => {
+    const { id } = await jsonBody(req); const a = loadAuto();
+    a.schedules = a.schedules.filter((s) => s.id !== id); saveAuto(a);
+    return { ok: true };
+  },
+  'POST /api/autoposts/max': async (req) => { const a = loadAuto(); a.dailyMax = autopost.clampDaily((await jsonBody(req)).dailyMax); saveAuto(a); return { dailyMax: a.dailyMax }; },
+  // 지금 실행: id가 있으면 그 스케줄 설정으로, 없으면 기본 계정·전 분류·두 출처·count편(1~5). 사람이 누른 실행은 하루 상한을 무시한다(오늘 편 수에는 센다)
+  'POST /api/autoposts/run': async (req) => {
+    const { id, count } = await jsonBody(req);
+    const s = id ? loadAuto().schedules.find((x) => x.id === id) : null;
+    if (id && !s) throw new Error('없는 스케줄입니다');
+    return startAutopost(s
+      ? { manual: true, scheduleId: s.id, scheduleTime: s.time, account: s.account, sources: s.sources, categories: s.categories, count: s.count }
+      : { manual: true, account: '', sources: Object.keys(autopost.SOURCES), categories: [], count: autopost.clampManual(count) });
+  },
   'GET /api/shorts': async () => {
     const out = [];
     const dirs = [];
     for (const name of await fs.readdir(SHORTS()).catch(() => [])) {
+      if (name === '롱폼') continue; // 롱폼은 만든 영상의 롱폼 탭이 따로 읽는다(/api/longform/list)
       const d = path.join(SHORTS(), name);
       if (!(await fs.stat(d).catch(() => null))?.isDirectory()) continue;
       // 예전 폴더(shorts 바로 아래)는 그대로, 분류 폴더면 그 안의 편들
@@ -925,6 +1204,24 @@ const routes = {
       if (!youtubeUrl(input.url)) throw new Error('유튜브 영상 주소를 넣어 주세요 (youtube.com/watch, youtu.be, shorts)');
       if (!EXTRACT_FORMATS.includes(input.format)) throw new Error('mp3 또는 mp4를 골라 주세요');
       input.url = String(input.url).trim();
+    }
+    if (type === 'longform') {
+      if (longformRunning()) throw new Error('롱폼을 이미 만드는 중입니다. 끝난 뒤에 다시 시작하세요');
+      needRoot();
+      if (!(await readHero())) throw new Error('고정 주인공이 없습니다. 롱폼 화면에서 먼저 주인공을 등록하세요');
+      if (input.dir && !(inLongform(input.dir) && existsSync(path.join(input.dir, 'input.json')))) throw new Error('이어서 만들 롱폼 폴더를 찾을 수 없습니다');
+      if (String(input.topic || '').length > 200 || String(input.memo || '').length > 300) throw new Error('주제는 200자, 말투 메모는 300자까지입니다');
+    }
+    if (type === 'products') {
+      if (jobs.some((j) => j.type === 'products' && j.status === 'running')) throw new Error('오늘의 상품이 이미 돌고 있습니다. 끝난 뒤에 다시 시작하세요');
+      input.items = products.normalizeItems(input.items);
+      const root = needRoot(rootOf(naverAccountOrNone(input.account)));
+      // 캡처는 붙여넣기로 올린 파일(작업 폴더 tmp\contentpilot 안의 이미지)만 — AI가 읽는 경로라 그 밖은 막는다
+      const uploadRoot = await fs.realpath(path.join(root, 'tmp', 'contentpilot')).catch(() => '');
+      for (const item of input.items) for (const file of item.files) {
+        const real = await fs.realpath(file).catch(() => '');
+        if (!/\.(jpe?g|png|webp|gif)$/i.test(file) || !real || !uploadRoot || !inside(uploadRoot, real)) throw new Error('붙여넣은 캡처를 찾을 수 없습니다. 다시 붙여넣어 주세요');
+      }
     }
     if (type === 'write') needRoot(rootOf(naverAccountOrNone(input.account)));
     if (['reel', 'render', 'discover'].includes(type)) needRoot();
@@ -1021,6 +1318,8 @@ const server = http.createServer(async (req, res) => {
         input = { ...base, ...(note ? { feedback: note } : {}), ...(reviseDir ? { reviseDir } : {}), ...(rewrite ? { rewrite } : {}), ...(typeof wantDraft === 'boolean' ? { draft: wantDraft } : {}) };
       }
       if (!jobTypes[job.type]) return send(res, 400, { error: '지워진 기능의 작업이라 다시 실행할 수 없습니다' });
+      // 롱폼 '다시 하기' = 처음부터가 아니라 같은 폴더에서 이어서(끝난 단계는 건너뜀)
+      if (job.type === 'longform' && job.result?.dir && inLongform(job.result.dir)) input = { ...job.input, dir: job.result.dir };
       const again = mode === 'render' && dir ? startJob('render', { dir }, jobTypes.render) : startJob(job.type, input, jobTypes[job.type]);
       return send(res, 200, again);
     }
@@ -1047,3 +1346,27 @@ function collectCampaignsDue() {
 }
 setTimeout(collectCampaignsDue, 20_000).unref();
 setInterval(collectCampaignsDue, 60_000).unref();
+
+// 글 자동화 시계: 1분마다 시각이 된 스케줄을 확인한다. 서버가 꺼져 있던 시각은 따라잡지 않는다
+function autopostTick() {
+  const now = new Date();
+  const a = loadAuto();
+  const due = autopost.dueSchedules(a, now);
+  if (!due.length) return;
+  const date = autopost.dateOf(now);
+  const launches = [];
+  for (const { schedule: s, key } of due) {
+    autopost.markDone(a, key, date); // 이 시각은 한 번만
+    try {
+      const account = naverAccount(s.account);
+      const room = autopost.checkRoom(a, { date, account: account.id, max: a.dailyMax });
+      if (room.ok) launches.push({ s, input: { scheduleId: s.id, scheduleTime: s.time, account: account.id, sources: s.sources, categories: s.categories, count: Math.min(s.count, room.room) } });
+      else addSkip(a, s, room.why);
+    } catch (e) { addSkip(a, s, e.message); }
+  }
+  saveAuto(a); // 작업이 시작되면 자기 기록을 읽고 쓰므로, 시작하기 전에 저장해 둔다
+  for (const { s, input } of launches) {
+    try { startAutopost(input); } catch (e) { const b = loadAuto(); addSkip(b, s, e.message); saveAuto(b); }
+  }
+}
+setInterval(autopostTick, 60_000).unref();
