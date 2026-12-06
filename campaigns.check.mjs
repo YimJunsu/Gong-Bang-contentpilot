@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { parseDinner, parseGangnam, normalizeCampaign, allowedByRobots, safeDetailUrl, queryCampaigns, createCampaignService } from './campaigns.mjs';
+import { parseDinner, parseGangnam, parseDailyview, parseSeoulouba, parseCometoplay, parseLocation, addressCandidates, normalizeCampaign, allowedByRobots, safeDetailUrl, queryCampaigns, createCampaignService } from './campaigns.mjs';
 
 const now = Date.parse('2026-11-04T09:00:00Z');
 const dinnerHtml = `<div class="qz-dq-card campaign qz-button fluid">
@@ -149,4 +149,53 @@ try {
   assert.equal(gone.list().content.some(item => item.id === c.id), false, '전체 목록에서 24시간 이상 사라진 공고는 숨긴다');
   assert.equal(gone.list(new URLSearchParams('includeClosed=true')).content.find(item => item.id === c.id).status, 'GONE');
 } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+// 2026-12-06: 새 사이트 두 곳·위치 읽기·지도/거리 조회
+const dvHtml = `<li>
+	<div class="box"><div class="thumb"><a href="review_campaign.php?cp_id=11"><img src="./data/campaign/thumb/a.jpg" class="it_img" alt="x"></a></div>
+<a href="review_campaign.php?cp_id=11"><div class="it_info"><div class="sns_info"><span class="sns blog">블로그</span></div>
+<span class="it_name">[부산 강서구] 양하대교</span><span class="it_description">#명지맛집</span>
+<div class="option"><span class="txt_num dday">5일 남음</span><span>신청<b>3</b> / 모집<b>5</b></span></div><div class="option2"><span>방문형</span></div></div></a></div></li>
+<li>
+	<div class="box"><a href="review_campaign.php?cp_id=12"></a><span class="sns instagram">인스타</span><span class="it_name">인스타</span></div></li>`;
+const dv = parseDailyview(dvHtml);
+assert.equal(dv.length, 1, '데일리뷰: 블로그 공고만');
+const dvc = normalizeCampaign('dailyview', dv[0], now);
+assert.deepEqual([dvc.type, dvc.region.sigungu, dvc.recruitCount, dvc.applicantCount, dvc.category, dvc.detailUrl], ['VISIT', '강서구', 5, 3, 'FOOD', 'https://dailyview.kr/review_campaign.php?cp_id=11']);
+const ctHtml = `<li>
+		<div class="thumb"><a href="item.php?it_id=21&category_id=001"><img src="./data/list/thumb/t.jpg" alt="" class="it_img"></a></div>
+<a href="item.php?it_id=21&category_id=001"><div class="it_info"><span class="it_name">[서울 구로] 한식뷔페</span><span class="it_description">#한식뷔페</span></div>
+<div class="option_re"><span class="txt_num">D-day 3</span><i class="blog"></i><span class="peo_cnt"> 신청 <b>11</b> 명  / 모집 <b>10</b> 명</span></div></a></li>`;
+const ct = normalizeCampaign('cometoplay', parseCometoplay(ctHtml, 'VISIT')[0], now);
+assert.deepEqual([ct.type, ct.region.sigungu, ct.recruitCount, ct.applicantCount, ct.detailUrl], ['VISIT', '구로구', 10, 11, 'https://www.cometoplay.kr/item.php?it_id=21']);
+assert.equal(parseCometoplay(ctHtml.replace('[서울 구로] 한식뷔페', '[서울 구로] ★미방문형 기자단★'), 'VISIT')[0].type, 'REPORTER');
+assert.throws(() => safeDetailUrl({ sourceId: 'dailyview', detailUrl: 'https://dailyview.kr/admin/x.php' }));
+assert.deepEqual(parseLocation('dinnerqueen', '<span>방문 위치</span>: <!-- 옛 주소 --> 경기 김포시 풍무동 943 </p> new naver.maps.LatLng(37.607, 126.723);'), { lat: 37.607, lng: 126.723, address: '경기 김포시 풍무동 943' });
+assert.deepEqual(parseLocation('gangnam', 'var loca = "서울 강동구 둔촌동 170-1 1층";'), { address: '서울 강동구 둔촌동 170-1 1층' });
+assert.deepEqual(parseLocation('dailyview', 'var cp_lat = "37.48"; var cp_lng = "126.78";'), { lat: 37.48, lng: 126.78 });
+assert.equal(parseLocation('dailyview', 'var cp_lat = "0"; var cp_lng = "0";'), null, '한국 밖 좌표는 버린다');
+{
+  const so = parseSeoulouba(`<li class="campaign_content"><a href="https://www.seoulouba.co.kr/campaign/?c=438589" class="tum_img"><img src="https://www.seoulouba.co.kr/t.jpg"></a>
+<img src="https://www.seoulouba.co.kr/theme/souba3/img/thum_ch_blog.png" alt="네이버블로그"><div class="icon_tag"><span>방문형</span></div>
+<strong class="s_campaign_title">[사당] 바른자세힐링센터</strong><div class="t_basic"><span>체형교정 1회</span></div>
+<div class="d_day"><span>
+D-3</span></div><div class="recruit"><span>신청 4 <span class="span_gray">/ 모집 5</span></span></div></li>
+<li class="campaign_content"><a href="https://www.seoulouba.co.kr/campaign/?c=1"></a><img src="/thum_ch_insta.png"></li>`);
+  assert.equal(so.length, 1, '서울오빠: 블로그 공고만');
+  const sc = normalizeCampaign('seoulouba', so[0], now);
+  assert.deepEqual([sc.type, sc.region.raw, sc.recruitCount, sc.applicantCount, sc.reward, sc.detailUrl], ['VISIT', '사당', 5, 4, '체형교정 1회', 'https://www.seoulouba.co.kr/campaign/?c=438589']);
+  assert.deepEqual(parseLocation('seoulouba', "center: new kakao.maps.LatLng(33.450701, 126.570667); var lat = '37.4755'; var lon = '126.9810';"), { lat: 37.4755, lng: 126.981 }, '지도 기본 중심(제주)이 아니라 가게 좌표');
+}
+assert.deepEqual(addressCandidates('서울 강동구 둔촌동 170-1 1층 1080호'), ['서울 강동구 둔촌동 170-1', '서울 강동구 둔촌동']);
+{
+  const near = { ...dvc, id: 'dailyview-near', location: { lat: 37.50, lng: 127.00, exact: true } };
+  const far = { ...ct, id: 'cometoplay-far', region: { sido: '부산', sigungu: '해운대구', raw: '' } };
+  const ship = { ...ct, id: 'cometoplay-ship', type: 'DELIVERY', region: { sido: null, sigungu: null, raw: '' } };
+  const st = { items: { [near.id]: near, [far.id]: far, [ship.id]: ship }, sources: {}, bookmarks: [], geo: { '부산 해운대구': { lat: 35.16, lng: 129.16 } } };
+  const byDist = queryCampaigns(st, new URLSearchParams('sort=distance&lat=37.5&lng=127.0'), now).content;
+  assert.deepEqual(byDist.map(c => c.id), ['dailyview-near', 'cometoplay-far', 'cometoplay-ship'], '가까운 순, 위치 없는 배송형은 맨 뒤');
+  assert.equal(byDist[0].distanceKm, 0);
+  const m = queryCampaigns(st, new URLSearchParams('map=true'), now);
+  assert.deepEqual(m.points.map(p => [p.id, p.exact]), [['cometoplay-far', false], ['dailyview-near', true]].sort((a, b) => m.points.findIndex(p => p.id === a[0]) - m.points.findIndex(p => p.id === b[0])));
+  assert.equal(m.off.DELIVERY, 1, '배송형은 지도 밖 개수로');
+}
 console.log('campaigns.check ok');

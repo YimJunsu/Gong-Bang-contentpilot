@@ -6,7 +6,8 @@ import path from 'node:path';
 export const KEY_DEFS = {
   typecast: { name: '타입캐스트', use: '빠박이 롱폼·쇼츠 목소리', url: 'https://typecast.ai/developers', note: '무료 요금제는 월 15,000자. 무료로 만든 음성은 상업적 이용 불가·출처 표기 필요' },
   elevenlabs: { name: 'ElevenLabs', use: '썰 숏폼 목소리(감정 연기)', url: 'https://elevenlabs.io/app/settings/api-keys', note: '무료 요금제는 상업적 이용 불가·출처 표기 필요' },
-  google: { name: 'Google Cloud TTS', use: '썰 숏폼 목소리', url: 'https://console.cloud.google.com/apis/credentials', note: '' }
+  google: { name: 'Google Cloud TTS', use: '썰 숏폼 목소리', url: 'https://console.cloud.google.com/apis/credentials', note: '' },
+  kakao: { name: '카카오 REST API 키', use: '체험단 지도: 강남맛집 주소를 정확한 위치로 바꾸기', url: 'https://developers.kakao.com/console/app', note: '선택. 없으면 무료 OpenStreetMap으로 동네 단위 위치만 찾습니다. 내 애플리케이션 → 앱 키의 REST API 키, 제품 설정에서 카카오맵 사용 켜기(무료 사용량 안에서 충분)' }
 };
 // config.tts에 예전부터 들어 있던 키 이름 → 보관함 id
 export const LEGACY_FIELDS = { typecastApiKey: 'typecast', elevenApiKey: 'elevenlabs', googleApiKey: 'google' };

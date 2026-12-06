@@ -55,6 +55,9 @@ const state = readJson('state.json', { drafted: {} });
 state.accounts ||= {}; // 계정 id → 마지막 세션 확인 결과
 const saveState = () => writeJson('state.json', state);
 const campaigns = createCampaignService(path.join(DATA, 'campaigns.json'), {
+  kakaoKey: () => keys.get('kakao'), // 체험단 지도: 주소 → 좌표(없으면 Nominatim)
+  // 2026-12-06 사용자 결정: robots·약관이 막은 사이트도 모은다(로컬 전용). config.json에 "campaignsAllSites": false 로 끈다
+  allowRestricted: () => config.campaignsAllSites !== false,
   onAlert: (message) => { if (config.notify !== false) notify('체험단 수집 확인', message, `http://localhost:${config.port}/campaigns`); }
 });
 
