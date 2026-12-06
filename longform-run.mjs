@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { buildVoice, chunkCaptions, markEmphasis, duration, joinScenes } from './video.mjs';
 import * as lf from './longform.mjs';
 import { renderSceneClip, mixBgm, renderThumbnail, ensureFont, SCENE_TAIL } from './longform-render.mjs';
-import { uploadText, UPLOAD_TXT } from './shorts-kinds.mjs';
+import { uploadText, UPLOAD_TXT, voiceCredit } from './shorts-kinds.mjs';
 
 const PNG = Buffer.from('89504e470d0a1a0a', 'hex');
 const BGM_EXT = /\.(mp3|wav|m4a|ogg|flac)$/i;
@@ -248,7 +248,7 @@ export async function runLongform(ctx) {
     acc += ((await readJ(path.join(dir, 'audio', lf.sceneFile(s.index, 'json'))))?.seconds || 0) + SCENE_TAIL;
   }
   const hashtags = (Array.isArray(m?.hashtags) ? m.hashtags : []).map(String);
-  const description = lf.descriptionText({ summary: String(m?.summary || outline.logline || ''), chapters, starts, hashtags: [] });
+  const description = lf.descriptionText({ summary: String(m?.summary || outline.logline || ''), chapters, starts, hashtags: [], credit: voiceCredit(ctx.tts.provider) });
   await fs.writeFile(path.join(dir, UPLOAD_TXT), uploadText({ uploadTitle: title, description: description.trim(), hashtags }), 'utf8');
   const result = {
     kind: 'longform', topic: input.topic, title, titles, description: description.trim(), hashtags, seconds: Math.round(seconds), scenes: scenes.length,

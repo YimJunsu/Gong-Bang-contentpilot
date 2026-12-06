@@ -150,17 +150,25 @@ export const TOURS = {
     { title: '곧 나와요', body: ['인스타 자동화·스레드 자동화를 준비하고 있습니다. 카드를 누르면 완성됐을 때 모습을 미리 볼 수 있습니다.'] }
   ],
   longform: [
-    { title: '롱폼', body: [
-      '고정 주인공이 나오는 **10분 안팎 썰 영상**을 만들어 둡니다. 대본 → 장면 그림 → 음성 → 자막까지 한 번에 하고, 업로드는 직접 합니다.',
+    { title: '빠박이 롱폼', body: [
+      '유튜브 채널 **시간도둑 빠박이**에 올릴, 빠박이가 주인공인 **10분 안팎 썰 영상**을 만들어 둡니다. 대본 → 장면 그림 → 음성 → 자막까지 한 번에 하고, 업로드는 직접 합니다.',
       '한 편에 **1시간 안팎**이 걸립니다(그림이 가장 오래 걸림). 중간에 멈춰도 **이어서 만들기**로 끝난 단계는 건너뜁니다.'
     ] },
     { target: 'longform-hero', title: '고정 주인공', body: ['모든 영상에서 썰의 주인공을 맡는 캐릭터입니다. 이름·성격·외형 설명(영어)과 기준 그림 한 장을 등록하면 장면마다 이 그림을 보고 같은 모습으로 그립니다. 사수·동료 같은 조연은 영상마다 새로 나옵니다.'] },
+    { target: 'longform-tts', title: '목소리', body: ['기본은 무료 **Edge 인준**입니다. **타입캐스트**를 고르면 API 키를 넣고 **목소리 목록 불러오기**로 목소리를 고릅니다. 미리듣기는 무료, **빠박이 대사로 들어 보기**는 약 50자가 차감됩니다.', '타입캐스트 **무료 요금제로 만든 음성은 상업적 이용 불가·출처 표기 필요**입니다. 수익 창출할 영상은 유료로 만드세요.'] },
     { target: 'longform-make', title: '만들기', body: ['분야를 고르고 필요하면 주제를 직접 적으세요. 비워 두면 분야 안에서 AI가 정합니다. 길이는 짧게 6분 / 보통 10분 / 길게 15분입니다.'] },
     { target: 'longform-voice', title: '말투', body: [
       '기본은 **담담한 3인칭 평어체**(~였다·~했다)입니다. 챕터마다 쓴 글을 **소리 내어 읽었을 때 어색한지 자동 검수**합니다: 번역투, 접속부사 남발, 이름으로 문장 반복, 같은 끝말 반복, 숫자 부족, 구독·댓글 유도 누락 등.',
       '걸리면 걸린 곳만 고쳐 다시 씁니다(최대 2번). **말투 메모**에 원하는 느낌을 적으면 가장 우선해서 반영합니다.'
     ] },
     { target: 'longform-runs', title: '최근 실행', body: ['단계별 진행(뼈대 → 대본 → 장면 → 그림 → 음성 → 영상 → 합치기)이 보입니다. 실패하면 **이어서 만들기**를 누르세요. 다 만든 영상은 만든 영상 → 롱폼에서 보고 제목·설명을 복사해 올립니다.'] }
+  ],
+  ppshorts: [
+    { target: 'ppshorts-make', title: '빠박이 쇼츠 만들기', body: ['**상황 한 줄**만 적으면 대본(커뮤니티 썰 말투, 첫 줄 후킹·반전·댓글 유도) → 그림 → 타입캐스트 목소리 → **움직이는 만화**(30~45초 세로)를 만듭니다.', '**첫 대사**는 영상 맨 앞에 그대로 들어갑니다. 빠박이 목소리는 롱폼에서 고른 목소리와 같습니다(타입캐스트 키 필요).'] },
+    { target: 'ppshorts-runs', title: '최근 실행', body: ['대본 → 그림 → 목소리 → 영상 순서로 진행이 보입니다. 실패하면 **이어서 만들기**로 남은 단계만 합니다. 다 만들면 **만든 영상 → 쇼츠**에서 유튜브·인스타 문구를 복사해 직접 올리세요.'] }
+  ],
+  pplist: [
+    { title: '빠박이 만든 영상', body: ['만든 빠박이 영상을 **쇼츠 / 롱폼** 탭으로 나눠 봅니다. 쇼츠는 **유튜브 문구 복사**·**인스타 문구 복사**(제목·설명·해시태그·캡션) 뒤 직접 올리고 **올렸어요**를 누르세요.', '썰 숏폼은 **숏폼 → 만든 영상**에 따로 있습니다.'] }
   ],
   products: [
     { title: '오늘의 상품', body: [
@@ -195,7 +203,7 @@ export const TOURS = {
       '바꾼 뒤 **목소리 저장**을 누르세요.'
     ] },
     { target: 'shorts-list', title: '만든 숏폼 · 대본 고치기', body: [
-      '줄을 누르면 미리보기와 대본 고치기 창이 뜹니다. 결과 파일은 `블로그 폴더\\shorts\\날짜-주제\\short.mp4`.',
+      '줄을 누르면 미리보기와 대본 고치기 창이 뜹니다. 결과 파일은 공방 폴더 `output\\쇼츠썰\\날짜-제목\\short.mp4`(블로그 폴더가 아닙니다).',
       '대본의 문장(lines)마다 **tone**: normal(보통) · emphasis(강조) · angry(화남) · whisper(속삭임) · excited(신남).',
       '`*별표*`로 감싼 단어는 노랗게, 이글이글한 글씨로 강조됩니다. **stamp**는 장면에 찍히는 스티커 문구입니다.',
       '고르고 싶으면 장면 **enter**(slide·zoomblur·drop·glitch·flip·wipe·spin·pop), **focus**(줌 지점 [가로%, 세로%]), 문장 **move**(punch·zoomout·pan·shake·bounce)도 적을 수 있습니다.',
@@ -230,7 +238,7 @@ export const TOURS = {
 };
 TOURS.topics.push(...TOURS.shortents); // 주제 찾기 화면은 두 탭 안내를 이어서(없는 탭 요소는 가운데에 뜬다)
 // 화면 → 그 화면 안내
-export const TOUR_OF_TAB = { visits: 'visits', auto: 'autoposts', autoposts: 'autoposts', products: 'products', longform: 'longform', insta: 'soon', threads: 'soon', soon: 'soon', extract: 'extract', shortlist: 'shortlist', topics: 'topics', home: 'home', reward: 'topics', shortents: 'topics', campaigns: 'campaigns', write: 'write', ssul: 'shorts', shorts: 'shorts', shortform: 'shorts', reel: 'shorts', clip: 'shorts', character: 'shorts', autoshorts: 'shorts', posts: 'posts', jobs: 'jobs', settings: 'settings' };
+export const TOUR_OF_TAB = { visits: 'visits', auto: 'autoposts', autoposts: 'autoposts', products: 'products', longform: 'longform', ppshorts: 'ppshorts', pplist: 'pplist', insta: 'soon', threads: 'soon', soon: 'soon', extract: 'extract', shortlist: 'shortlist', topics: 'topics', home: 'home', reward: 'topics', shortents: 'topics', campaigns: 'campaigns', write: 'write', ssul: 'shorts', shorts: 'shorts', shortform: 'shorts', reel: 'shorts', clip: 'shorts', character: 'shorts', autoshorts: 'shorts', posts: 'posts', jobs: 'jobs', settings: 'settings' };
 
 const GAP = 14, W = 400;
 export function Tour({ steps, onClose, go }) {

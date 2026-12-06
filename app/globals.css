@@ -568,3 +568,9 @@ audio.extract-player { background: none; }
 .ai-toggle button.on { border-color: var(--green); background: var(--green-soft); box-shadow: 0 0 0 3px rgba(0, 199, 60, .12); }
 .ai-toggle button.on b { color: var(--green-ink); }
 .ai-toggle button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+
+/* 빠박이 쇼츠 목록 */
+.pp-thumb { width: 120px; aspect-ratio: 9 / 16; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); background: #111; cursor: pointer; display: block; }
+.pp-open { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 10px; align-items: flex-start; }
+.pp-open video { width: min(300px, 100%); aspect-ratio: 9 / 16; border-radius: 10px; background: #000; }
+.pp-upload { flex: 1 1 280px; min-width: 0; max-height: 540px; overflow: auto; white-space: pre-wrap; word-break: keep-all; font: inherit; font-size: 13px; line-height: 1.6; background: var(--soft, #f6f7f9); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin: 0; }

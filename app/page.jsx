@@ -23,7 +23,9 @@ const Emoji = ({ name, size = 22 }) => <img className="emoji" src={`/emoji/${nam
 const MENU = [
   { group: null, items: [['home', '홈', 'chart']] },
   { group: '블로그', items: [['topics', '주제 찾기', 'fire'], ['write', '글 쓰기', 'memo'], ['autoposts', '글 자동화', 'robot'], ['products', '오늘의 상품', 'camera'], ['posts', '글 목록', 'books'], ['campaigns', '체험단', 'news'], ['visits', '댓글 답방', 'check']] },
-  { group: '숏폼', items: [['ssul', '썰 만들기', 'clapper'], ['longform', '롱폼', 'clapper'], ['shortlist', '만든 영상', 'clapper']] },
+  // 빠박이: 유튜브 채널 '시간도둑 빠박이' 전용(고정 캐릭터 영상). 숏폼은 캐릭터 없는 영상(썰, 나중에 연예인·웃긴 영상)용 — 2026-12-06 사용자 결정
+  { group: '빠박이', items: [['longform', '롱폼', 'clapper'], ['ppshorts', '쇼츠', 'sparkles'], ['pplist', '만든 영상', 'clapper']] },
+  { group: '숏폼', items: [['ssul', '썰 만들기', 'clapper'], ['shortlist', '만든 영상', 'clapper']] },
   { group: '도구', items: [['extract', 'mp3·mp4 추출기', 'clapper']] },
   { group: '', items: [['soon', '곧 나와요', 'sparkles'], ['jobs', '작업 로그', 'clipboard'], ['settings', '설정', 'gear']] }
 ];
@@ -288,6 +290,8 @@ export default function Page() {
     autoposts: <AutoPosts jobs={jobs} go={go} />,
     products: <Products jobs={jobs} naver={naverOf(state?.config)} categories={state?.categories || []} hasRules={state?.hasRules} rootOk={state?.rootOk} root={state?.root} engine={state?.config?.engine} startJob={startJob} go={go} />,
     longform: <Longform jobs={jobs} startJob={startJob} go={go} />,
+    ppshorts: <PpShorts jobs={jobs} startJob={startJob} go={go} />,
+    pplist: <PpList go={go} />,
     shortlist: <ShortList startJob={startJob} jobs={jobs} go={go} />,
     // 예전 메뉴 주소(알림·저장된 탭)는 지금 화면의 해당 탭으로
     reward: <Topics startJob={startJob} pickTopic={pickTopic} engine={state?.config?.engine} go={go} initialTab="hot" />,
@@ -882,14 +886,10 @@ function MakingNow({ jobs, go }) {
 
 // 숏폼 → 만든 영상: 편 목록 → 보고 올리기
 function ShortList({ startJob, jobs }) {
-  const [kind, setKind] = useState('');
   return (
     <>
-      <Head title="만든 영상" desc="만든 숏폼을 보고, 제목·설명을 복사해 직접 올린 뒤 [올렸어요]를 누르세요" />
-      <div className="segment shorts-tabs" role="tablist" aria-label="종류" style={{ marginBottom: 16 }}>
-        {[['', '썰'], ['long', '롱폼']].map(([id, name]) => <button key={id || 'all'} type="button" role="tab" aria-selected={kind === id} className={kind === id ? 'on' : ''} onClick={() => setKind(id)}>{name}</button>)}
-      </div>
-      {kind === 'long' ? <LongBoard /> : <ShortBoard startJob={startJob} jobs={jobs} />}
+      <Head title="만든 영상" desc="만든 숏폼을 보고, 제목·설명을 복사해 직접 올린 뒤 [올렸어요]를 누르세요. 빠박이 영상은 빠박이 → 만든 영상에 있습니다" />
+      <ShortBoard startJob={startJob} jobs={jobs} />
     </>
   );
 }
@@ -924,7 +924,7 @@ function VoiceSettings({ config, reload }) {
       {provider === 'elevenlabs' && (
         <>
           <div className="grid2">
-            <label className="field"><span>API 키</span><input type="password" value={tts.elevenApiKey || ''} onChange={(e) => set('elevenApiKey', e.target.value)} /></label>
+            <div className="field"><span>API 키</span><p className="muted" style={{ margin: '6px 0 0' }}>설정 → API 키에서 넣습니다</p></div>
             <label className="field"><span>목소리 ID</span><input value={tts.elevenVoiceId || 'pNInz6obpgDQGcFmaJgB'} onChange={(e) => set('elevenVoiceId', e.target.value)} /><small>기본값은 Adam</small></label>
           </div>
           <p className="note">eleven_v3 모델이 감정(속삭임·외침·화남)을 진짜로 연기합니다. 무료 요금제는 월 1만 크레딧이고 상업적 이용이 안 되며 출처 표기가 필요합니다.</p>
@@ -932,7 +932,7 @@ function VoiceSettings({ config, reload }) {
       )}
       {provider === 'google' && (
         <div className="grid2">
-          <label className="field"><span>API 키</span><input type="password" value={tts.googleApiKey || ''} onChange={(e) => set('googleApiKey', e.target.value)} /></label>
+          <div className="field"><span>API 키</span><p className="muted" style={{ margin: '6px 0 0' }}>설정 → API 키에서 넣습니다</p></div>
           <label className="field"><span>목소리</span><input value={tts.googleVoice || 'ko-KR-Neural2-A'} onChange={(e) => set('googleVoice', e.target.value)} /></label>
         </div>
       )}
@@ -1089,6 +1089,39 @@ function Accounts({ config, sessions, loggingIn, reload }) {
   );
 }
 
+// 설정 → API 키: data/keys.json(이 PC에만, git 제외)에 저장. 화면은 값 대신 '저장됨 · 끝 4자리'만 받는다
+function ApiKeys() {
+  const [view, load] = useApiData('/api/keys');
+  const [draft, setDraft] = useState({});
+  const [msg, setMsg] = useState({});
+  useEffect(() => { load(); }, [load]);
+  if (!view) return null;
+  const save = (id) => async () => {
+    await post('/api/keys', { id, value: draft[id] || '' });
+    setDraft((d) => ({ ...d, [id]: '' })); await load();
+    if (id === 'typecast' || id === 'elevenlabs') { const r = await post('/api/keys/test', { id }).catch((e) => ({ message: `확인 실패: ${e.message}` })); setMsg((m) => ({ ...m, [id]: r.message })); }
+    else setMsg((m) => ({ ...m, [id]: '저장했습니다' }));
+  };
+  const remove = (id) => async () => { await post('/api/keys', { id, remove: true }); setMsg((m) => ({ ...m, [id]: '지웠습니다' })); await load(); };
+  return (
+    <section className="panel" data-tour="settings-keys">
+      <h2 className="panel-title">API 키</h2>
+      <p className="muted" style={{ marginTop: -6 }}>이 PC의 <code>data/keys.json</code>에만 저장되고 화면·로그에는 끝 4자리만 보입니다. 바꿀 때만 새로 넣으세요.</p>
+      {Object.entries(view).map(([id, k]) => (
+        <div key={id} className="field">
+          <span>{k.name} <span className="muted">· {k.use} · {k.saved ? `저장됨 (${k.hint})` : '없음'}</span></span>
+          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <input type="password" autoComplete="off" style={{ flex: '1 1 260px' }} value={draft[id] || ''} placeholder={k.saved ? '••••••••  (바꿀 때만 입력)' : '키를 붙여 넣으세요'} onChange={(e) => { setMsg((m) => ({ ...m, [id]: '' })); setDraft((d) => ({ ...d, [id]: e.target.value })); }} />
+            <Action primary run={save(id)}>{k.saved && !draft[id] ? '연결 확인' : '저장'}</Action>
+            {k.saved && <Action danger run={remove(id)}>지우기</Action>}
+          </div>
+          <small>{msg[id] ? <b>{msg[id]}</b> : null}{msg[id] ? ' · ' : ''}<a href={k.url} target="_blank" rel="noreferrer">키 발급 페이지</a>{k.note ? ` · ${k.note}` : ''}</small>
+        </div>
+      ))}
+    </section>
+  );
+}
+
 function Settings({ config, sessions, loggingIn, reload }) {
   const [form, setForm] = useState(config);
   const [saved, setSaved] = useState('');
@@ -1100,7 +1133,7 @@ function Settings({ config, sessions, loggingIn, reload }) {
   };
   return (
     <>
-      <Head title="설정" desc="이 PC에만 저장됩니다 (config.json). 숏폼 목소리는 숏폼 만들기에서 정합니다" />
+      <Head title="설정" desc="이 PC에만 저장됩니다 (config.json, API 키는 data/keys.json). 목소리 고르기는 썰 만들기·롱폼 화면에서 합니다" />
       <Accounts config={config} sessions={sessions} loggingIn={loggingIn} reload={reload} />
       <section className="panel" data-tour="settings-blog">
         <h2 className="panel-title">블로그</h2>
@@ -1126,6 +1159,7 @@ function Settings({ config, sessions, loggingIn, reload }) {
         </label>
         <label className="check"><input type="checkbox" checked={form.notify !== false} onChange={set('notify')} />작업이 끝나면 Windows 알림 띄우기</label>
       </section>
+      <ApiKeys />
       <section className="panel" data-tour="settings-images">
         <h2 className="panel-title">이미지</h2>
         <p className="muted" style={{ marginTop: -6 }}>글에 내 사진이 없으면 공식 사진·공식 화면을 먼저 찾아 쓰고, 없을 때만 생성합니다. 언론사 사진·개인 SNS 사진은 쓰지 않고, 사진 아래에 출처가 한 줄 붙습니다.</p>
@@ -1724,6 +1758,75 @@ const LF_STAGES = { outline: '뼈대', script: '대본', scenes: '장면', image
 const lfProgress = (r) => (r?.stage ? `${LF_STAGES[r.stage] || r.stage}${r.total ? ` ${r.done}/${r.total}` : ''}` : '');
 const fmtLen = (sec) => `${Math.floor(sec / 60)}분 ${String(sec % 60).padStart(2, '0')}초`;
 
+// 롱폼 목소리: Edge(무료, 기본) / 타입캐스트(API 키). 썰 숏폼의 목소리 설정과 따로 저장된다
+const TC_AGE = { child: '어린이', teenager: '10대', young_adult: '청년', middle_age: '중년', elder: '노년' };
+const TC_GENDER = { male: '남', female: '여' };
+function LongVoice({ info, load, go }) {
+  const dialog = useDialog();
+  const v = info?.voice;
+  const [form, setForm] = useState(null);
+  const [voices, setVoices] = useState(null);
+  const [only, setOnly] = useState('male');
+  const [sample, setSample] = useState('');
+  useEffect(() => { if (v && !form) setForm({ ...v }); }, [v, form]);
+  if (!form) return null;
+  const set = (patch) => setForm((f) => ({ ...f, ...patch }));
+  const save = async () => {
+    await post('/api/longform/voice', form);
+    await load();
+    await dialog.alert(form.provider === 'typecast' ? '다음 롱폼부터 타입캐스트 목소리로 만듭니다' : '다음 롱폼부터 Edge 인준 목소리로 만듭니다', '목소리 저장');
+  };
+  const list = async () => {
+    setVoices(await api('/api/longform/typecast-voices'));
+  };
+  const test = async () => {
+    const res = await fetch(`/api/longform/voice-test?voice=${encodeURIComponent(form.typecastVoiceId)}`);
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
+    if (sample) URL.revokeObjectURL(sample);
+    setSample(URL.createObjectURL(await res.blob()));
+  };
+  const shown = (voices || []).filter((x) => !only || x.gender === only).sort((a, b) => (b.age === 'middle_age') - (a.age === 'middle_age'));
+  const picked = voices?.find((x) => x.id === form.typecastVoiceId);
+  return (
+    <section className="panel" data-tour="longform-tts">
+      <h2 className="panel-title">목소리</h2>
+      <div className="segment" role="group" aria-label="음성 서비스" style={{ marginBottom: 12 }}>
+        {[['edge', 'Edge 인준 · 무료'], ['typecast', '타입캐스트']].map(([id, name]) => <button key={id} type="button" className={form.provider === id ? 'on' : ''} onClick={() => set({ provider: id })}>{name}</button>)}
+      </div>
+      {form.provider === 'edge' && <p className="note" style={{ margin: 0 }}>키 없이 무료입니다. 남자 목소리(인준)를 조금 빠르게(+12%) 읽습니다.</p>}
+      {form.provider === 'typecast' && (
+        <>
+          <div className="grid2">
+            <div className="field"><span>API 키</span><p className="muted" style={{ margin: '6px 0 0' }}>{v.hasTypecastKey ? '저장됨' : '없음'} · <a href="#" onClick={(e) => { e.preventDefault(); go('settings'); }}>설정 → API 키</a>에서 넣고 바꿉니다</p></div>
+            <label className="field"><span>속도</span><input value={form.typecastRate} onChange={(e) => set({ typecastRate: e.target.value })} /><small>예: +10%, 0%, -5%</small></label>
+          </div>
+          <div className="field"><span>목소리 {form.typecastVoiceName && <span className="muted">· 지금: {form.typecastVoiceName}</span>}</span>
+            <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+              <Action run={list}>목소리 목록 불러오기</Action>
+              {voices && <div className="segment" role="group" aria-label="성별">{[['male', '남'], ['female', '여'], ['', '전체']].map(([id, name]) => <button key={id || 'all'} type="button" className={only === id ? 'on' : ''} onClick={() => setOnly(id)}>{name}</button>)}</div>}
+            </div>
+            {voices && (
+              <select style={{ marginTop: 8 }} value={form.typecastVoiceId} onChange={(e) => { const x = voices.find((y) => y.id === e.target.value); set({ typecastVoiceId: e.target.value, typecastVoiceName: x?.name || '' }); }}>
+                <option value="">— 고르세요 ({shown.length}개) —</option>
+                {shown.map((x) => <option key={x.id} value={x.id}>{x.name} · {TC_GENDER[x.gender] || x.gender} · {TC_AGE[x.age] || x.age}{x.emotions.length ? ` · 감정 ${x.emotions.length}종` : ''}</option>)}
+              </select>
+            )}
+          </div>
+          {(picked?.preview || form.typecastVoiceId) && (
+            <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              {picked?.preview && <audio controls src={picked.preview} style={{ height: 36 }} />}
+              {form.typecastVoiceId && <Action run={test}>빠박이 대사로 들어 보기 (약 50자 차감)</Action>}
+              {sample && <audio controls autoPlay src={sample} style={{ height: 36 }} />}
+            </div>
+          )}
+          <p className="note" style={{ marginBottom: 0 }}>무료 요금제는 월 15,000자(10분 롱폼 약 3,000자 → 5편 안팎)이고, <b>무료로 만든 음성은 상업적으로 쓸 수 없고 출처 표기가 필요합니다.</b> 수익 창출할 영상은 유료 요금제로 만드세요. 감정(보통·강조·화남·속삭임·신남)은 문장마다 자동으로 붙습니다.</p>
+        </>
+      )}
+      <div className="row" style={{ marginTop: 12 }}><Action primary run={save}>목소리 저장</Action></div>
+    </section>
+  );
+}
+
 function HeroForm({ hero, onSaved, onCancel }) {
   const [form, setForm] = useState({ name: hero?.name || '', persona: hero?.persona || '', look: hero?.look || '' });
   const [file, setFile] = useState(null);
@@ -1736,7 +1839,7 @@ function HeroForm({ hero, onSaved, onCancel }) {
   return (
     <div className="ap-form">
       <div className="grid2">
-        <label className="field"><span>이름</span><input value={form.name} maxLength={20} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="예: 바박이" /></label>
+        <label className="field"><span>이름</span><input value={form.name} maxLength={20} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="예: 빠박이" /></label>
         <label className="field"><span>성격·직업 (대본에 쓰임)</span><input value={form.persona} maxLength={200} onChange={(e) => setForm({ ...form, persona: e.target.value })} placeholder="예: 서른일곱 살 중소기업 대리. 평범하고 순진해서 잘 속는 사람" /></label>
       </div>
       <label className="field"><span>외형 (영어, 그림을 그릴 때마다 쓰임)</span>
@@ -1762,7 +1865,6 @@ function Longform({ jobs, startJob, go }) {
   const [voice, setVoice] = useSticky('lf-voice', 'calm');
   const [memo, setMemo] = useSticky('lf-memo', '');
   const [count, setCount] = useSticky('lf-count', 1);
-  const [editHero, setEditHero] = useState(false);
   const running = jobs.find((j) => j.type === 'longform' && j.status === 'running');
   useEffect(() => { load(); }, [load, Boolean(running)]); // eslint-disable-line react-hooks/exhaustive-deps
   const hero = info?.hero;
@@ -1776,18 +1878,9 @@ function Longform({ jobs, startJob, go }) {
   const runs = jobs.filter((j) => j.type === 'longform').slice(0, 6);
   return (
     <>
-      <Head title="롱폼" desc="고정 주인공이 나오는 10분 안팎 썰 영상을 만들어 둡니다. 대본은 소리 내어 읽었을 때 자연스러운지 자동으로 검수합니다. 업로드는 직접 하세요" />
-      <section className="panel" data-tour="longform-hero">
-        <h2 className="panel-title">고정 주인공 <span className="tools">{hero && !editHero && <button className="btn" onClick={() => setEditHero(true)}>수정</button>}</span></h2>
-        {info && !hero && <p className="muted">모든 영상의 주인공이 될 캐릭터를 먼저 등록하세요. 이름·성격·외형 설명과 기준 그림 한 장이 필요합니다.</p>}
-        {info && (!hero || editHero) && <HeroForm hero={hero} onSaved={async () => { setEditHero(false); await load(); }} onCancel={() => setEditHero(false)} />}
-        {hero && !editHero && (
-          <div className="lf-hero">
-            <img src={`/api/longform/hero.png?v=${encodeURIComponent(hero.updatedAt)}`} alt={`${hero.name} 기준 그림`} />
-            <div><b>{hero.name}</b><p className="muted" style={{ margin: '4px 0 0' }}>{hero.persona || '성격 설명 없음'}</p></div>
-          </div>
-        )}
-      </section>
+      <Head title="빠박이 롱폼" desc="빠박이가 주인공인 10분 안팎 썰 영상을 만들어 둡니다. 대본은 소리 내어 읽었을 때 자연스러운지 자동으로 검수합니다. 업로드는 직접 하세요" />
+      <HeroPanel info={info} load={load} />
+      <LongVoice info={info} load={load} go={go} />
       <section className="panel" data-tour="longform-make">
         <div className="field"><span>분야</span>
           <div className="pickchips">
@@ -1837,7 +1930,7 @@ function Longform({ jobs, startJob, go }) {
           </ul>
         ) : <p className="muted">아직 없습니다.</p>}
         <div className="row" style={{ gap: 8, marginTop: 10 }}>
-          <button className="btn" onClick={() => go('shortlist')}>만든 영상 보기</button>
+          <button className="btn" onClick={() => go('pplist')}>만든 영상 보기</button>
           <button className="btn" onClick={() => go('jobs')}>작업 로그</button>
         </div>
       </section>
@@ -1845,7 +1938,176 @@ function Longform({ jobs, startJob, go }) {
   );
 }
 
-// 만든 영상 → 롱폼 탭
+// ---- 빠박이(유튜브 '시간도둑 빠박이' 전용 묶음): 주인공 칸은 롱폼·쇼츠가 같이 쓴다 ----
+// 채널 주소는 업로드할 때 사람이 쓰는 참고용(앱이 올리지는 않는다)
+const PP_CHANNELS = [['유튜브', 'https://www.youtube.com/@timethief_ppabaki'], ['인스타그램', 'https://www.instagram.com/ppabaki.official/']];
+function HeroPanel({ info, load }) {
+  const [edit, setEdit] = useState(false);
+  const hero = info?.hero;
+  return (
+    <section className="panel" data-tour="longform-hero">
+      <h2 className="panel-title">고정 주인공 <span className="tools">{hero && !edit && <button className="btn" onClick={() => setEdit(true)}>수정</button>}</span></h2>
+      {info && !hero && <p className="muted">모든 영상의 주인공이 될 캐릭터를 먼저 등록하세요. 이름·성격·외형 설명과 기준 그림 한 장이 필요합니다.</p>}
+      {info && (!hero || edit) && <HeroForm hero={hero} onSaved={async () => { setEdit(false); await load(); }} onCancel={() => setEdit(false)} />}
+      {hero && !edit && (
+        <div className="lf-hero">
+          <img src={`/api/longform/hero.png?v=${encodeURIComponent(hero.updatedAt)}`} alt={`${hero.name} 기준 그림`} />
+          <div>
+            <b>{hero.name}</b><p className="muted" style={{ margin: '4px 0 0' }}>{hero.persona || '성격 설명 없음'}</p>
+            <p className="muted" style={{ margin: '8px 0 0' }}>{PP_CHANNELS.map(([name, url], i) => <span key={url}>{i ? ' · ' : ''}<a href={url} target="_blank" rel="noreferrer">{name}</a></span>)}</p>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+// 빠박이 → 쇼츠: 상황 한 줄 → 커뮤니티 썰 말투 대본 → 그림 → 타입캐스트 목소리 → 움직이는 만화(세로 30~45초)
+// 2026-12-06 카리나 산타 직캠 두 편을 만들며 사용자와 정한 설정 그대로(첫 대사·자막 카페24·위 제목 2초·빠박이 목소리=롱폼과 같은 것)
+const PP_STAGE = { script: '대본', images: '그림', voice: '목소리', render: '영상', done: '완료' };
+const ppProgress = (r) => (r?.stage ? `${PP_STAGE[r.stage] || r.stage}${r.total > 1 ? ` ${r.done}/${r.total}` : ''}` : '');
+function PpShorts({ jobs, startJob, go }) {
+  const [info, load] = useApiData('/api/longform');
+  const [pp, loadPp] = useApiData('/api/ppshorts');
+  const [topic, setTopic] = useSticky('pp-topic', '');
+  const [memo, setMemo] = useSticky('pp-memo', '');
+  const [intro, setIntro] = useSticky('pp-intro', '좋소 직장인 30대 빠박이씨.');
+  const running = jobs.find((j) => j.type === 'ppshort' && j.status === 'running');
+  useEffect(() => { load(); loadPp(); }, [load, loadPp, Boolean(running)]); // eslint-disable-line react-hooks/exhaustive-deps
+  const make = async () => {
+    if (!topic.trim()) throw new Error('어떤 상황인지 적어 주세요');
+    await startJob({ type: 'ppshort', topic: topic.trim(), memo: memo.trim(), intro: intro.trim() }, { stay: true });
+    await loadPp();
+  };
+  const resume = (job) => async () => { await post(`/api/jobs/${job.id}/retry`, {}); await loadPp(); };
+  const runs = jobs.filter((j) => j.type === 'ppshort').slice(0, 6);
+  return (
+    <>
+      <Head title="빠박이 쇼츠" desc="상황 한 줄만 적으면 빠박이가 나오는 30~45초 세로 '움직이는 만화'를 만듭니다. 대본은 커뮤니티 썰 말투, 목소리는 타입캐스트, 제목·설명·해시태그(유튜브·인스타)까지 만들어 둡니다" />
+      <section className="panel" data-tour="ppshorts-make">
+        {pp && !pp.hasKey && <p className="warn-line" style={{ marginTop: 0 }}>타입캐스트 API 키가 없습니다. <a href="#" onClick={(e) => { e.preventDefault(); go('settings'); }}>설정 → API 키</a>에서 먼저 넣어 주세요.</p>}
+        <label className="field"><span>어떤 상황?</span>
+          <textarea rows={3} value={topic} maxLength={300} onChange={(e) => setTopic(e.target.value)} placeholder="예: 회사에서 몰래 카리나 산타 직캠 보다가 부장한테 걸렸는데, 부장도 같이 보게 됨" />
+          <small>요즘 화제(인물·밈)를 넣으면 제목·해시태그에 반영됩니다. 실존 인물은 그리지 않고, 화면 속 장면은 얼굴 없는 가상 인물로 만듭니다.</small>
+        </label>
+        <div className="grid2">
+          <label className="field"><span>첫 대사</span><input value={intro} maxLength={40} onChange={(e) => setIntro(e.target.value)} /><small>대본 맨 앞에 이 말로 시작합니다(비우면 없이)</small></label>
+          <label className="field"><span>요청 (선택)</span><input value={memo} maxLength={300} onChange={(e) => setMemo(e.target.value)} placeholder="예: 마지막에 반전 하나 더 / 아내 대사 더 세게" /></label>
+        </div>
+        <div className="row" style={{ gap: 10, alignItems: 'center' }}>
+          <Action primary big loading busy={Boolean(running)} run={make}>지금 만들기</Action>
+          <span className="muted">{running ? `만드는 중 — ${ppProgress(running.result) || '시작'}${running.result?.topic ? ` · ${running.result.topic}` : ''}` : `빠박이 목소리: ${pp?.heroVoice || '…'}(롱폼과 같음) · 한 편에 15~20분 안팎(그림 10장 기준)`}</span>
+        </div>
+        <details style={{ marginTop: 10 }}>
+          <summary className="muted">이렇게 만듭니다</summary>
+          <ul className="muted" style={{ margin: '6px 0 0', paddingLeft: 18, fontSize: 13 }}>
+            <li>대본: 첫 대사 + 결과 먼저 던지는 후킹 → 자극적인 한 줄 → 반전 → 댓글 유도로 끝. 반말 썰체(문어체·교훈 금지)</li>
+            <li>화면: 장면마다 펀치 줌·말할 때 들썩·흔들기, 하트·땀·화남·쾅 효과, 합성 효과음</li>
+            <li>자막: 카페24 써라운드, 실제 말하는 구간에 맞춰 두 줄씩 · 위 제목: 지마켓 산스로 처음 2초만</li>
+            <li>조연 목소리: {pp ? Object.values(pp.sideVoices || {}).join(' / ') : ''}</li>
+            <li>폴더에 업로드-제목·설명.txt(유튜브 제목·설명·해시태그 + 인스타 캡션·해시태그·표지 문구, AI 창작 안내·타입캐스트 출처 포함)</li>
+          </ul>
+        </details>
+      </section>
+      <section className="panel" data-tour="ppshorts-runs">
+        <h2 className="panel-title">최근 실행</h2>
+        {runs.length ? (
+          <ul className="plain">
+            {runs.map((j) => (
+              <li key={j.id} className="ap-row">
+                <div className="grow">
+                  <Status status={j.status} /> {new Date(j.startedAt).toLocaleString('ko-KR')}
+                  {(j.result?.topic || j.input.topic) && <> · {j.result?.topic || j.input.topic}</>}
+                  {j.status === 'running' && <span className="muted"> · {ppProgress(j.result)}</span>}
+                  {j.status === 'done' && j.result?.title && <div className="muted" style={{ fontSize: 13 }}>완성: {j.result.title} ({fmtLen(j.result.seconds)})</div>}
+                  {j.error && <div className="warn-line">{j.error}</div>}
+                </div>
+                {j.status === 'failed' && j.result?.dir && <Action run={resume(j)} busy={Boolean(running)}>이어서 만들기</Action>}
+              </li>
+            ))}
+          </ul>
+        ) : <p className="muted">아직 없습니다.</p>}
+        <div className="row" style={{ gap: 8, marginTop: 10 }}>
+          <button className="btn" onClick={() => go('pplist')}>만든 영상 보기</button>
+          <button className="btn" onClick={() => go('jobs')}>작업 로그</button>
+        </div>
+      </section>
+      <HeroPanel info={info} load={load} />
+    </>
+  );
+}
+
+// 빠박이 → 만든 영상: 쇼츠 / 롱폼
+function PpList({ go }) {
+  const [tab, setTab] = useSticky('pplist-tab', 'shorts');
+  return (
+    <>
+      <Head title="빠박이 만든 영상" desc="만든 빠박이 영상을 보고, 제목·설명을 복사해 직접 올린 뒤 [올렸어요]를 누르세요">
+        <button className="btn" onClick={() => go(tab === 'shorts' ? 'ppshorts' : 'longform')}>{tab === 'shorts' ? '쇼츠 만들기' : '롱폼 만들기'}</button>
+      </Head>
+      <div className="segment" role="group" aria-label="영상 종류" style={{ marginBottom: 12 }}>
+        {[['shorts', '쇼츠'], ['long', '롱폼']].map(([id, name]) => <button key={id} type="button" className={tab === id ? 'on' : ''} onClick={() => setTab(id)}>{name}</button>)}
+      </div>
+      {tab === 'shorts' ? <PpShortBoard /> : <LongBoard />}
+    </>
+  );
+}
+
+// 빠박이 → 만든 영상 → 쇼츠
+function PpShortBoard() {
+  const dialog = useDialog();
+  const [list, load] = useApiData('/api/ppshorts/list');
+  const [open, setOpen] = useState('');
+  useEffect(() => { load(); const t = setInterval(load, 20_000); return () => clearInterval(t); }, [load]);
+  const fileUrl = (x, dl) => `/api/ppshorts/file?dir=${encodeURIComponent(x.dir)}&v=${encodeURIComponent(x.video || '')}${dl ? '&dl=1' : ''}`;
+  const section = (text, name) => { const m = text.split(`==================== ${name} ====================`)[1] || ''; return m.split('====================')[0].trim(); };
+  const copy = async (text, what) => {
+    try { await navigator.clipboard.writeText(text); await dialog.alert(`${what}을 복사했습니다`, '복사'); } catch { await dialog.alert('복사하지 못했습니다. 영상 폴더의 업로드-제목·설명.txt를 열어 보세요', '복사'); }
+  };
+  const remove = async (x) => {
+    if (!(await dialog.confirm({ title: '이 쇼츠를 지울까요?', message: `${x.title}\n폴더째 휴지통으로 보냅니다(되살릴 수 있습니다).`, ok: '지우기', danger: true }))) return;
+    await post('/api/ppshorts/delete', { dir: x.dir }); await load();
+  };
+  const mark = async (x) => { await post('/api/ppshorts/uploaded', { dir: x.dir, uploaded: !x.uploaded }); await load(); };
+  if (!list) return <p className="muted">불러오는 중</p>;
+  if (!list.length) return <p className="muted">아직 만든 쇼츠가 없습니다. 빠박이 → 쇼츠에서 만들어 보세요.</p>;
+  return (
+    <ul className="plain">
+      {list.map((x) => {
+        const done = Boolean(x.video);
+        return (
+          <li key={x.dir} className="panel lf-card">
+            {done && <video className="pp-thumb" src={`${fileUrl(x)}#t=1`} muted preload="metadata" onClick={() => setOpen(open === x.dir ? '' : x.dir)} />}
+            <div className="grow">
+              <b>{x.title}</b>
+              <div className="muted" style={{ fontSize: 13 }}>
+                {done ? `${x.meta?.seconds ? fmtLen(x.meta.seconds) + ' · ' : ''}${new Date(x.video).toLocaleString('ko-KR')}` : '만드는 중이거나 멈춤 — 빠박이 → 쇼츠의 최근 실행에서 이어서 만들 수 있습니다'}
+                {x.uploaded && ' · 올렸어요'}
+              </div>
+              <div className="row" style={{ gap: 6, marginTop: 8 }}>
+                {done && <button className="btn" onClick={() => setOpen(open === x.dir ? '' : x.dir)}>{open === x.dir ? '닫기' : '영상 보기'}</button>}
+                {done && <a className="btn" href={fileUrl(x, true)}>영상 받기</a>}
+                {x.upload && <button className="btn" onClick={() => copy(section(x.upload, '유튜브 쇼츠'), '유튜브 제목·설명·해시태그')}>유튜브 문구 복사</button>}
+                {x.upload && <button className="btn" onClick={() => copy(section(x.upload, '인스타 릴스'), '인스타 캡션·해시태그')}>인스타 문구 복사</button>}
+                <button className="btn" onClick={() => post('/api/open', { path: x.dir })}>폴더 열기</button>
+                {done && <button className="btn" onClick={() => mark(x)}>{x.uploaded ? '올림 취소' : '올렸어요'}</button>}
+                <button className="btn danger" onClick={() => remove(x)}>삭제</button>
+              </div>
+              {open === x.dir && (
+                <div className="pp-open">
+                  <video controls autoPlay src={fileUrl(x)} />
+                  {x.upload && <pre className="pp-upload">{x.upload}</pre>}
+                </div>
+              )}
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+// 빠박이 → 만든 영상: 롱폼 목록
 function LongBoard() {
   const dialog = useDialog();
   const [list, load] = useApiData('/api/longform/list');
@@ -1862,7 +2124,7 @@ function LongBoard() {
   };
   const mark = async (x) => { await post('/api/longform/uploaded', { dir: x.dir, uploaded: !x.uploaded }); await load(); };
   if (!list) return <p className="muted">불러오는 중</p>;
-  if (!list.length) return <p className="muted">아직 만든 롱폼이 없습니다. 숏폼 → 롱폼에서 만들어 보세요.</p>;
+  if (!list.length) return <p className="muted">아직 만든 롱폼이 없습니다. 빠박이 → 롱폼에서 만들어 보세요.</p>;
   return (
     <ul className="plain">
       {list.map((x) => {

@@ -35,3 +35,16 @@ assert.ok(pauseAfter('정말요?', 'normal') > pauseAfter('그래서,', 'normal'
 assert.ok(pauseAfter('알려 드릴게요.', 'whisper') > pauseAfter('알려 드릴게요.', 'normal'), '속삭이기 전엔 한 박자');
 assert.ok(pauseAfter('알려 드릴게요.', 'angry') < pauseAfter('알려 드릴게요.', 'normal'), '화남으로 넘어갈 땐 바짝');
 console.log('video.check ok', chunks.map((c) => c.text), cut('세일이라 쟁였는데, 집에 와 보니 똑같은 게 다섯 개 있었음.'), cut('정리하다 서랍을 열었더니 미개봉 세럼 두 개, 크림 세 개가 나옴.'), cut('한 병만 사려다가 세럼이랑 크림까지 담음.'));
+
+// 타입캐스트 요청 모양(2026-12-06)
+{
+  const { typecastBody, typecastTempo, TYPECAST_PRESET } = await import('./video.mjs');
+  assert.equal(typecastTempo('+12%'), 1.12); assert.equal(typecastTempo('-5%'), 0.95); assert.equal(typecastTempo('+300%'), 2); assert.equal(typecastTempo(undefined), 1);
+  const b = typecastBody('안녕하세요', 'whisper', { typecastVoiceId: 'tc_abc', rate: '+10%' });
+  assert.equal(b.voice_id, 'tc_abc'); assert.equal(b.model, 'ssfm-v31'); assert.equal(b.language, 'kor');
+  assert.equal(b.prompt.emotion_preset, 'whisper'); assert.equal(b.output.audio_format, 'mp3'); assert.equal(b.output.audio_tempo, 1.1);
+  assert.equal(typecastBody('x', 'normal', { typecastVoiceId: 'tc_a' }).prompt.emotion_intensity, 1);
+  assert.equal(typecastBody('가'.repeat(2500), 'normal', { typecastVoiceId: 'tc_a' }).text.length, 2000);
+  assert.deepEqual(Object.keys(TYPECAST_PRESET).sort(), ['angry', 'emphasis', 'excited', 'normal', 'whisper']);
+  console.log('typecast ok');
+}

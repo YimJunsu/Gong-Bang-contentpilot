@@ -237,7 +237,7 @@ export function polishPrompt({ text, voice, memo, last, hero }) {
     '점검표(해당하는 곳만 고친다):',
     '1) 소리 내어 읽다 숨이 걸리는 긴 문장 → 쉼표 위치를 바꾸거나 둘로 나눈다.',
     '2) 앞뒤 문장이 갑자기 튀는 곳 → 시간·행동을 잇는 한마디(그날 밤, 사흘 뒤, 그 사이)로 연결한다.',
-    '3) 같은 말·같은 틀이 챕터 안에서 세 번 이상 반복(예: ~기로 했다, ~을 확인한 뒤, 바박이는 ~) → 다른 표현이나 주어 생략으로 바꾼다.',
+    '3) 같은 말·같은 틀이 챕터 안에서 세 번 이상 반복(예: ~기로 했다, ~을 확인한 뒤, 빠박이는 ~) → 다른 표현이나 주어 생략으로 바꾼다.',
     '4) 서류 요약처럼 건조한 문장 → 구체적인 행동·소리·물건 한 가지를 넣어 장면이 보이게 한다(과장하지 않는다).',
     '5) 직역투·어색한 조사·호응이 맞지 않는 문장을 자연스러운 한국어로 바로잡는다.',
     last ? '6) 마지막 아웃트로가 어색하면 이야기에 맞는 담백한 한 문장(구독·댓글·좋아요 중 하나 언급)으로 다시 쓴다. 교훈은 훈계조가 아니어야 한다.' : '',
@@ -384,10 +384,10 @@ export function buildAss(cues, { font = 'Black Han Sans', size = 64, w = 1920, h
 export const mmss = (sec) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
 export const DISCLAIMER = '※ 이 영상은 실제 사례를 참고해 재구성한 창작 스토리텔링 콘텐츠이며, 등장하는 인물·회사·금액은 실제와 무관합니다.';
 // starts: 챕터별 시작 시각(초). 첫 줄은 반드시 0:00
-export function descriptionText({ summary = '', chapters = [], starts = [], hashtags = [] }) {
+export function descriptionText({ summary = '', chapters = [], starts = [], hashtags = [], credit = '' }) {
   const stamps = chapters.map((c, i) => `${mmss(i === 0 ? 0 : starts[i] || 0)} ${c.title || c}`);
   const tags = [...new Set(hashtags.map((t) => String(t).replace(/\s+/g, '').replace(/^#*/, '')).filter(Boolean))].slice(0, 5).map((t) => `#${t}`);
-  return [summary.trim(), '', ...stamps, '', DISCLAIMER, '', tags.join(' ')].join('\n').trim() + '\n';
+  return [summary.trim(), '', ...stamps, '', DISCLAIMER, ...(credit ? [credit] : []), '', tags.join(' ')].join('\n').trim() + '\n';
 }
 export const STAGES = ['topic', 'outline', 'script', 'scenes', 'images', 'voice', 'clips', 'join', 'meta'];
 export const STAGE_NAMES = { topic: '주제', outline: '뼈대', script: '대본', scenes: '장면', images: '그림', voice: '음성', clips: '영상', join: '합치기', meta: '제목·썸네일' };

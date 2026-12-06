@@ -7,11 +7,12 @@ import { fileURLToPath } from 'node:url';
 import { runAI, lastJson } from './ai.mjs';
 import * as naver from './naver.mjs';
 import next from 'next';
-import { renderShort, FONT_CHOICES } from './video.mjs';
+import { renderShort, FONT_CHOICES, typecastBody } from './video.mjs';
+import { keyStore, publicView, LEGACY_FIELDS, KEY_DEFS } from './keys.mjs';
 import { TITLE_STYLES } from './title-styles.mjs';
 // 사용자가 고른 글꼴·스타일만 남긴다(모르는 값은 버리고 탭 기본값을 쓴다)
 const fontPick = (input) => (FONT_CHOICES[input.titleFont] ? { titleFont: input.titleFont } : {});
-import { lengthRange, lookFor, SHORT_FOLDERS, UPLOAD_TXT, uploadText, uploadTitle } from './shorts-kinds.mjs';
+import { lengthRange, lookFor, SHORT_FOLDERS, UPLOAD_TXT, uploadText, uploadTitle, voiceCredit } from './shorts-kinds.mjs';
 import { fetchShortents, updateStore, similarPost } from './shortents.mjs';
 import { notify } from './notify.mjs';
 import * as visits from './visits.mjs';
@@ -27,6 +28,8 @@ import * as autopost from './autopost.mjs';
 import * as products from './products.mjs';
 import * as lf from './longform.mjs';
 import { runLongform } from './longform-run.mjs';
+import * as pps from './ppshorts.mjs';
+import { runPpShort } from './ppshorts-render.mjs';
 import { createReadStream } from 'node:fs';
 import { spawn } from 'node:child_process';
 
@@ -42,6 +45,9 @@ if (!existsSync(CONFIG_FILE)) writeFileSync(CONFIG_FILE, readFileSync(path.join(
 // 새로 생긴 설정 키(tts 등)는 예시 파일 기본값으로 채운다
 let config = { ...parseJson(readFileSync(path.join(HERE, 'config.example.json'), 'utf8')), ...parseJson(readFileSync(CONFIG_FILE, 'utf8')) };
 const saveConfig = () => writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 2));
+// API 키는 data/keys.json에만(keys.mjs). 예전에 config.tts에 넣었던 키는 켤 때 옮긴다
+const keys = keyStore(DATA);
+if (config.tts && keys.migrate(config.tts)) saveConfig();
 
 const readJson = (file, fallback) => { try { return JSON.parse(readFileSync(path.join(DATA, file), 'utf8')); } catch { return fallback; } };
 const writeJson = (file, value) => writeFileSync(path.join(DATA, file), JSON.stringify(value, null, 2));
@@ -127,7 +133,7 @@ function startJob(type, input, work) {
 }
 
 // 끝난 작업을 Windows 알림으로 알린다 (설정에서 끌 수 있다). 누르면 작업 로그가 열린다
-const JOB_NAMES = { extract: 'mp3·mp4 추출', autopost: '글 자동화', products: '오늘의 상품', longform: '롱폼', write: '글 생성', draft: '임시저장', discover: '수집·추천', reel: '썰 숏폼 생성', render: '숏폼 렌더링', visit: '답방 준비' };
+const JOB_NAMES = { extract: 'mp3·mp4 추출', autopost: '글 자동화', products: '오늘의 상품', longform: '롱폼', ppshort: '빠박이 쇼츠', write: '글 생성', draft: '임시저장', discover: '수집·추천', reel: '썰 숏폼 생성', render: '숏폼 렌더링', visit: '답방 준비' };
 function announce(job) {
   if (config.notify === false || !JOB_NAMES[job.type]) return;
   const what = job.input.topic || path.basename(job.input.postDir || job.input.dir || '') || '';
@@ -136,7 +142,7 @@ function announce(job) {
   const body = job.status === 'done'
     ? (job.type === 'discover' ? `추천 주제 ${job.result?.picks ?? 0}개 · ` : ['autopost', 'products'].includes(job.type) ? `임시저장 ${job.result?.made?.length ?? 0}편 · ` : '') + `${minutes}분 걸림. 눌러서 결과 보기`
     : String(job.error || '').slice(0, 120);
-  notify(title, body, `http://localhost:${config.port}/?tab=${job.type === 'discover' ? 'home' : job.type === 'autopost' ? 'autoposts' : job.type === 'products' ? 'products' : job.type === 'longform' ? 'longform' : 'jobs'}`);
+  notify(title, body, `http://localhost:${config.port}/?tab=${job.type === 'discover' ? 'home' : job.type === 'autopost' ? 'autoposts' : job.type === 'products' ? 'products' : job.type === 'longform' ? 'longform' : job.type === 'ppshort' ? 'ppshorts' : 'jobs'}`);
 }
 
 const POST_RE = /^POST_DIR=(.+)$/m;
@@ -271,15 +277,17 @@ function writePrompt({ root, topic, category, notes, thumbNotes, files = [], ref
   ].filter((line) => line !== '').join('\n');
 }
 
-// ---- 숏폼 ----
-const SHORTS = () => path.join(curRoot(), 'shorts');
+// ---- 영상 결과물: 블로그 작업 폴더(오덕이 등)가 아니라 이 저장소 output\ (git 제외, 2026-12-06 사용자 결정) ----
+// output\쇼츠썰|쇼츠걸그룹|쇼츠웃긴동영상\<날짜>-<제목>, output\빠박이\롱폼|숏폼\<날짜>-<제목>. 블로그 폴더는 글쓰기 전용
+const OUTPUT = path.join(HERE, 'output');
+const SHORTS = () => OUTPUT;
 const inShorts = (dir) => { const rel = path.relative(SHORTS(), path.resolve(dir)); return rel && !rel.startsWith('..') && !path.isAbsolute(rel); };
-const ttsOptions = () => ({ ...(config.tts || {}), chromePath: config.chromePath });
-// 숏폼 폴더: shorts\<분류>\<날짜>-<제목>. 처음엔 주제로 만들고, 대본이 나오면 업로드 제목으로 이름을 바꾼다
+const ttsOptions = () => ({ ...(config.tts || {}), typecastApiKey: keys.get('typecast'), elevenApiKey: keys.get('elevenlabs'), googleApiKey: keys.get('google'), chromePath: config.chromePath });
+// 숏폼 폴더: output\<분류>\<날짜>-<제목>. 처음엔 주제로 만들고, 대본이 나오면 업로드 제목으로 이름을 바꾼다
 const folderTitle = (v) => String(v || '').replace(/[\\/:*?"<>|#%*\u0000-\u001f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 50).replace(/[. ]+$/, '') || '숏폼';
 const freeDir = (base) => { let dir = base; for (let n = 2; existsSync(dir); n += 1) dir = `${base}-${n}`; return dir; };
 const newShortDir = (kind, title) => freeDir(path.join(SHORTS(), SHORT_FOLDERS[kind] || '기타', `${today().replace(/-/g, '')}-${folderTitle(title)}`));
-const writeUploadTxt = (dir, script) => fs.writeFile(path.join(dir, UPLOAD_TXT), uploadText(script));
+const writeUploadTxt = (dir, script) => fs.writeFile(path.join(dir, UPLOAD_TXT), uploadText(script, voiceCredit(ttsOptions().provider)));
 // 대본이 정해진 뒤: 업로드 txt를 쓰고, 새로 만든 폴더면 업로드 제목으로 이름을 바꾼다(실패하면 원래 이름 그대로)
 async function settleShortDir(job, dir, script, log) {
   let out = dir;
@@ -330,10 +338,10 @@ async function markAuto(dir) {
   const meta = await readMeta(dir);
   if (meta) await fs.writeFile(path.join(dir, 'meta.json'), JSON.stringify({ ...meta, auto: true }, null, 2));
 }
-// ---- 롱폼(10분 안팎 가로 영상): 영상은 shorts\롱폼\<날짜>-<제목>(블로그 작업 폴더 안) ----
-// 고정 주인공 바박이는 특정 블로그가 아니라 공방 공용이라 **이 저장소의 characters/babaki/**(hero.json + ref.png + 바박이-설정.md)에 둔다.
+// ---- 롱폼(10분 안팎 가로 영상): 영상은 output\빠박이\롱폼\<날짜>-<제목> ----
+// 고정 주인공 빠박이는 특정 블로그가 아니라 공방 공용이라 **이 저장소의 characters/babaki/**(hero.json + ref.png + 빠박이-설정.md)에 둔다.
 // 오덕이(블로그 마스코트)와는 별개의 캐릭터다. 설계: docs/superpowers/specs/2026-12-03-롱폼-design.md
-const LONGFORM = () => path.join(SHORTS(), '롱폼');
+const LONGFORM = () => path.join(OUTPUT, '빠박이', '롱폼');
 const heroDir = () => path.join(HERE, 'characters', 'babaki');
 async function readHero() {
   const meta = await fs.readFile(path.join(heroDir(), 'hero.json'), 'utf8').then(parseJson).catch(() => null);
@@ -342,6 +350,20 @@ async function readHero() {
 }
 // 롱폼 폴더 바로 아래의 영상 폴더만(그 밖은 거절)
 const inLongform = (dir) => { const rel = path.relative(LONGFORM(), path.resolve(String(dir || ''))); return Boolean(rel) && !rel.startsWith('..') && !path.isAbsolute(rel) && !rel.includes(path.sep); };
+// 롱폼 목소리: 썰 숏폼 설정(config.tts)과 따로 고른다 — 기본 Edge 인준, 타입캐스트는 키(설정 → API 키, data/keys.json)와 목소리(config.longform)
+const longformTts = () => {
+  const lc = config.longform || {};
+  const typecast = lc.provider === 'typecast';
+  return { ...ttsOptions(), provider: typecast ? 'typecast' : 'edge', voice: lc.voice || 'ko-KR-InJoonNeural', rate: typecast ? (lc.typecastRate || '+10%') : (lc.rate || '+12%'),
+    typecastApiKey: keys.get('typecast'), typecastVoiceId: lc.typecastVoiceId || '', typecastModel: lc.typecastModel || 'ssfm-v31' };
+};
+const typecastGet = async (p) => {
+  const key = keys.get('typecast');
+  if (!key) throw new Error('타입캐스트 API 키가 없습니다. 설정 → API 키에서 넣어 주세요');
+  const res = await fetch(`https://api.typecast.ai${p}`, { headers: { 'X-API-KEY': key } });
+  if (!res.ok) throw new Error(res.status === 401 ? '타입캐스트 API 키가 맞지 않습니다' : `타입캐스트 ${res.status}`);
+  return res.json();
+};
 const longformRunning = () => jobs.some((j) => j.type === 'longform' && j.status === 'running');
 function startAutopost(input) {
   if (autoRunning()) throw new Error('글 자동화가 이미 돌고 있습니다');
@@ -350,6 +372,12 @@ function startAutopost(input) {
   return startJob('autopost', { ...input, account: account.id }, jobTypes.autopost);
 }
 
+// ---- 빠박이 쇼츠(세로 움직이는 만화): output\빠박이\숏폼\<날짜>-<제목>. 대본·렌더는 ppshorts.mjs / ppshorts-render.mjs ----
+const PPSHORTS = () => path.join(OUTPUT, '빠박이', '숏폼');
+const inPpShorts = (dir) => { const rel = path.relative(PPSHORTS(), path.resolve(String(dir || ''))); return Boolean(rel) && !rel.startsWith('..') && !path.isAbsolute(rel) && !rel.includes(path.sep); };
+const ppshortRunning = () => jobs.some((j) => j.type === 'ppshort' && j.status === 'running');
+// 빠박이 목소리 = 롱폼과 같은 타입캐스트 목소리(설정이 없으면 2026-12-06 사용자가 고른 영걸)
+const ppHeroVoice = () => { const lc = config.longform || {}; return lc.provider === 'typecast' && lc.typecastVoiceId ? { typecastVoiceId: lc.typecastVoiceId, typecastName: lc.typecastVoiceName || '', typecastRate: lc.typecastRate || '+10%' } : { typecastVoiceId: 'tc_657139d23be20e08b0e92bae', typecastName: '영걸', typecastRate: '+10%' }; };
 const jobTypes = {
   async extract(job, log) {
     const { url, format } = job.input;
@@ -459,12 +487,34 @@ const jobTypes = {
     return job.result;
   },
   // 롱폼: 주제(비우면 AI가) → 뼈대 → 대본(챕터별 말투 검수) → 장면 → 그림 → 음성 → 영상. 실패하면 같은 폴더로 이어서 만들 수 있다(input.dir)
+  // 빠박이 쇼츠: 상황(주제) → 대본(커뮤니티 썰 말투) → 그림 → 타입캐스트 목소리 → 움직이는 만화. 실패하면 같은 폴더로 이어서(input.dir)
+  async ppshort(job, log) {
+    const hero = await readHero();
+    if (!hero) throw new Error('고정 주인공이 없습니다. 빠박이 → 롱폼에서 먼저 주인공을 등록하세요');
+    if (!keys.get('typecast')) throw new Error('타입캐스트 API 키가 없습니다. 설정 → API 키에서 넣어 주세요');
+    await fs.mkdir(PPSHORTS(), { recursive: true });
+    const resume = job.input.dir && inPpShorts(job.input.dir) && existsSync(path.join(job.input.dir, 'input.json')) ? job.input.dir : '';
+    let dir = resume, input;
+    if (resume) input = parseJson(await fs.readFile(path.join(dir, 'input.json'), 'utf8'));
+    else {
+      input = { topic: String(job.input.topic || '').trim().slice(0, 300), memo: String(job.input.memo || '').trim().slice(0, 300), intro: String(job.input.intro ?? pps.DEFAULT_INTRO).trim().slice(0, 40) };
+      dir = freeDir(path.join(PPSHORTS(), `${today().replace(/-/g, '')}-${folderTitle(input.topic)}`));
+      await fs.mkdir(dir, { recursive: true });
+      await fs.writeFile(path.join(dir, 'input.json'), JSON.stringify(input, null, 2));
+    }
+    log(input.topic);
+    job.result = { dir, topic: input.topic, stage: 'script', done: 0, total: 1 }; saveJobs();
+    const out = await runPpShort({ dir, input, hero, config, runAI, lastJson, heroVoice: ppHeroVoice(), typecastKey: keys.get('typecast'), credit: voiceCredit('typecast'), log,
+      progress: (stage, done, total) => { job.result = { ...job.result, stage, done, total }; saveJobs(); } });
+    job.result = { ...job.result, ...out, stage: 'done' }; saveJobs();
+    log(`완료: ${out.title} (${out.seconds}초)`);
+    return job.result;
+  },
   async longform(job, log) {
-    needRoot();
     const hero = await readHero();
     if (!hero) throw new Error('고정 주인공이 없습니다. 롱폼 화면에서 먼저 주인공을 등록하세요');
     const lc = config.longform || {};
-    const tts = { ...ttsOptions(), voice: lc.voice || 'ko-KR-InJoonNeural', rate: lc.rate || '+12%' };
+    const tts = longformTts();
     await fs.mkdir(LONGFORM(), { recursive: true });
     job.result = { made: [], dir: '' }; saveJobs();
     const resume = job.input.dir && inLongform(job.input.dir) && existsSync(path.join(job.input.dir, 'input.json')) ? job.input.dir : '';
@@ -477,9 +527,14 @@ const jobTypes = {
         if (!input.topic) {
           log(`[${n + 1}/${count}] 주제 고르는 중`);
           const avoid = [...(await fs.readdir(LONGFORM()).catch(() => [])).map((d) => d.slice(9)), ...job.result.made.map((m) => m.topic)];
-          const picked = lastJson(await runAI(config, 'codex', lf.topicPrompt({ chip: input.chip, avoid, hints: trendHints() }), { cwd: LONGFORM(), log: () => {} }));
-          input.topic = String(picked?.topic || '').trim();
-          if (!input.topic) throw new Error('주제를 정하지 못했습니다');
+          // 가끔 AI 답이 비거나 JSON이 아니게 끝난다(2026-12-06 서버에서 1번, 같은 조건 재현은 정상) → 답 끝부분을 로그에 남기고 2번까지 다시
+          for (let t = 1; t <= 3 && !input.topic; t += 1) {
+            let out = '';
+            try { out = await runAI(config, 'codex', lf.topicPrompt({ chip: input.chip, avoid, hints: trendHints() }), { cwd: LONGFORM(), log: () => {} }); } catch (e) { out = `오류: ${e.message}`; }
+            input.topic = String(lastJson(out)?.topic || '').trim();
+            if (!input.topic) log(`  주제를 못 받음(${t}/3): ${String(out || '(빈 답)').trim().slice(-200)}`);
+          }
+          if (!input.topic) throw new Error('주제를 정하지 못했습니다(작업 로그에 AI 답이 남아 있습니다)');
         }
         dir = freeDir(path.join(LONGFORM(), `${today().replace(/-/g, '')}-${folderTitle(input.topic)}`));
         await fs.mkdir(dir, { recursive: true });
@@ -488,7 +543,11 @@ const jobTypes = {
       log(`[${n + 1}/${count}] ${input.topic}`);
       job.result = { ...job.result, dir, topic: input.topic }; saveJobs();
       const out = await runLongform({ dir, input, hero, config, runAI, lastJson, tts, log,
-        progress: (st) => { job.result = { ...job.result, stage: st.stage, done: st.done, total: st.total, warnings: (st.warnings || []).length }; saveJobs(); } });
+        progress: (st) => {
+          // 목소리는 음성 단계에 들어갈 때의 설정으로(그림까지 40분 넘게 걸리는 동안 목소리를 바꿀 수 있게). ctx.tts를 그 자리에서 고친다
+          if (st.stage === 'voice' && st.done === 0) { Object.assign(tts, longformTts()); log(`목소리: ${tts.provider === 'typecast' ? `타입캐스트 ${(config.longform || {}).typecastVoiceName || tts.typecastVoiceId} (${tts.rate})` : `Edge 인준 (${tts.rate})`}`); }
+          job.result = { ...job.result, stage: st.stage, done: st.done, total: st.total, warnings: (st.warnings || []).length }; saveJobs();
+        } });
       job.result.made.push({ dir, topic: input.topic, title: out.title, seconds: out.seconds }); saveJobs();
     }
     return job.result;
@@ -866,7 +925,7 @@ const routes = {
     return config.accounts;
   },
   // 계정은 위 /api/accounts로만 바꾼다
-  'POST /api/config': async (req) => { const { accounts, defaultNaver, ...rest } = await jsonBody(req); config = { ...config, ...rest }; saveConfig(); scheduleShortents(); return config; },
+  'POST /api/config': async (req) => { const { accounts, defaultNaver, ...rest } = await jsonBody(req); if (rest.tts) for (const k of Object.keys(LEGACY_FIELDS)) delete rest.tts[k]; /* 키는 /api/keys로만 */ config = { ...config, ...rest }; saveConfig(); scheduleShortents(); return config; },
   // 숏텐츠 목록: 지금 목록 먼저(순위순), 그다음 최근에 보였던 것. 비슷한 글·글쓰기 작업 상태를 붙인다
   'GET /api/shortents': async () => {
     const st = readJson('shortents.json', { items: {} });
@@ -962,10 +1021,10 @@ const routes = {
     if (!insideRoot(file) || !IMAGE_TYPES[ext]) return send(res, 403, { error: 'forbidden' });
     send(res, 200, await fs.readFile(file), IMAGE_TYPES[ext]);
   },
-  // 탐색기로 글·숏폼 폴더 열기 (블로그 폴더 안만)
+  // 탐색기로 글·영상 폴더 열기 (블로그 폴더 안 또는 이 저장소 output 안만)
   'POST /api/open': async (req) => {
     const target = path.resolve(JSON.parse(await body(req)).path || '');
-    if (!insideRoot(target) || !existsSync(target)) throw new Error('블로그 폴더 안의 경로만 열 수 있습니다');
+    if (!(insideRoot(target) || inside(OUTPUT, target)) || !existsSync(target)) throw new Error('블로그 폴더나 output 폴더 안의 경로만 열 수 있습니다');
     spawn('explorer.exe', [target], { detached: true, stdio: 'ignore' }).unref();
     return { ok: true };
   },
@@ -981,6 +1040,55 @@ const routes = {
   },
   // 숏폼 제목 글꼴 미리보기용
   // ---- 롱폼 ----
+  // 빠박이 쇼츠: 화면 정보(키·목소리·최근 작업)
+  'GET /api/ppshorts': async () => {
+    const v = ppHeroVoice();
+    const runs = jobs.filter((j) => j.type === 'ppshort').slice(0, 6).map((j) => ({ id: j.id, at: j.startedAt, status: j.status, error: j.error || '', topic: j.input.topic || j.result?.topic || '', result: j.result || null }));
+    return { hasKey: Boolean(keys.get('typecast')), heroVoice: v.typecastName || v.typecastVoiceId, intro: pps.DEFAULT_INTRO, running: ppshortRunning(), runs, sideVoices: Object.fromEntries(Object.entries(pps.SIDE_VOICES).map(([k, x]) => [k, `${x.name} · ${x.desc}`])) };
+  },
+  'GET /api/ppshorts/list': async () => {
+    const out = [];
+    for (const name of await fs.readdir(PPSHORTS()).catch(() => [])) {
+      const dir = path.join(PPSHORTS(), name);
+      if (!(await fs.stat(dir).catch(() => null))?.isDirectory()) continue;
+      const meta = await fs.readFile(path.join(dir, 'meta.json'), 'utf8').then(parseJson).catch(() => null);
+      const script = await fs.readFile(path.join(dir, 'script.json'), 'utf8').then(parseJson).catch(() => null);
+      const input = await fs.readFile(path.join(dir, 'input.json'), 'utf8').then(parseJson).catch(() => null);
+      const upload = await fs.readFile(path.join(dir, '업로드-제목·설명.txt'), 'utf8').catch(() => '');
+      const video = await fs.stat(path.join(dir, 'final.mp4')).catch(() => null);
+      out.push({ dir, name, meta, topic: input?.topic || script?.title || name.slice(9), title: meta?.title || script?.upload?.youtubeTitle || script?.title || name.slice(9), video: video ? video.mtime : null, upload, uploaded: meta?.uploaded || null });
+    }
+    return out.sort((a, b) => b.name.localeCompare(a.name));
+  },
+  'GET /api/ppshorts/file': async (req, res, url) => {
+    const dir = url.searchParams.get('dir') || '';
+    if (!inPpShorts(dir)) return send(res, 403, { error: 'forbidden' });
+    const file = path.join(dir, 'final.mp4');
+    const stat = await fs.stat(file).catch(() => null);
+    if (!stat) return send(res, 404, { error: 'not found' });
+    const range = /bytes=(\d*)-(\d*)/.exec(req.headers.range || '');
+    const dl = url.searchParams.get('dl') ? { 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(path.basename(dir) + '.mp4')}` } : {};
+    if (!range) { res.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Length': stat.size, 'Accept-Ranges': 'bytes', ...dl }); return createReadStream(file).pipe(res); }
+    const start = Number(range[1] || 0), end = range[2] ? Number(range[2]) : stat.size - 1;
+    res.writeHead(206, { 'Content-Type': 'video/mp4', 'Content-Range': `bytes ${start}-${end}/${stat.size}`, 'Content-Length': end - start + 1, 'Accept-Ranges': 'bytes', ...dl });
+    createReadStream(file, { start, end }).pipe(res);
+  },
+  'POST /api/ppshorts/uploaded': async (req) => {
+    const { dir, uploaded } = await jsonBody(req);
+    if (!inPpShorts(dir)) throw new Error('빠박이 쇼츠 폴더가 아닙니다');
+    const file = path.join(dir, 'meta.json');
+    const meta = parseJson(await fs.readFile(file, 'utf8'));
+    if (uploaded) meta.uploaded = { at: new Date().toISOString() }; else delete meta.uploaded;
+    await fs.writeFile(file, JSON.stringify(meta, null, 2));
+    return { ok: true };
+  },
+  'POST /api/ppshorts/delete': async (req) => {
+    const { dir } = await jsonBody(req);
+    if (!inPpShorts(dir) || !existsSync(dir)) throw new Error('빠박이 쇼츠 폴더가 아니거나 이미 없습니다');
+    if (jobs.some((j) => j.type === 'ppshort' && j.status === 'running' && j.result?.dir === path.resolve(dir))) throw new Error('지금 만드는 영상은 지울 수 없습니다');
+    await toRecycleBin(dir);
+    return { ok: true };
+  },
   'GET /api/longform': async () => {
     const hero = await readHero();
     const lc = config.longform || {};
@@ -989,8 +1097,52 @@ const routes = {
       hasRoot: rootOk(curRoot()), hero: hero && { name: hero.name, persona: hero.persona || '', look: hero.look || '', updatedAt: hero.updatedAt || '' },
       lengths: Object.fromEntries(['short', 'normal', 'long'].map((k) => [k, { name: lf.LENGTHS[k].name, minutes: lf.LENGTHS[k].minutes, chars: lf.LENGTHS[k].chars, scenes: lf.LENGTHS[k].scenes }])),
       topics: lf.TOPICS, voices: Object.entries(lf.VOICES).map(([id, v]) => ({ id, name: v.name, desc: v.desc })),
-      ttsVoice: lc.voice || 'ko-KR-InJoonNeural', running: longformRunning(), runs
+      ttsVoice: lc.voice || 'ko-KR-InJoonNeural', running: longformRunning(), runs,
+      voice: { provider: lc.provider === 'typecast' ? 'typecast' : 'edge', typecastVoiceId: lc.typecastVoiceId || '', typecastVoiceName: lc.typecastVoiceName || '', typecastRate: lc.typecastRate || '+10%', hasTypecastKey: Boolean(keys.get('typecast')) }
     };
+  },
+  // ---- API 키(설정 → API 키): 값은 보내지 않고 저장 여부·끝 4자리만 ----
+  'GET /api/keys': async () => publicView(keys.all()),
+  'POST /api/keys': async (req) => { const { id, value, remove } = await jsonBody(req); if (remove) keys.remove(id); else if (!String(value ?? '').trim()) throw new Error('키를 붙여 넣은 뒤 저장해 주세요'); else keys.set(id, value); return publicView(keys.all()); },
+  // 키가 맞는지 확인(타입캐스트만: 목소리 목록을 한 번 불러 본다 — 크레딧은 안 든다)
+  'POST /api/keys/test': async (req) => {
+    const { id } = await jsonBody(req);
+    if (!KEY_DEFS[id]) throw new Error('알 수 없는 키');
+    if (id === 'elevenlabs') { const key = keys.get('elevenlabs'); if (!key) throw new Error('ElevenLabs API 키가 없습니다'); const r = await fetch('https://api.elevenlabs.io/v1/voices', { headers: { 'xi-api-key': key } }); const d = await r.json().catch(() => ({})); if (r.status === 401 && d.detail?.status === 'missing_permissions') { const t = await fetch('https://api.elevenlabs.io/v1/text-to-speech/pNInz6obpgDQGcFmaJgB?output_format=mp3_22050_32', { method: 'POST', headers: { 'xi-api-key': key, 'content-type': 'application/json' }, body: JSON.stringify({ text: '네.', model_id: 'eleven_multilingual_v2' }) }); if (t.ok) return { ok: true, message: '연결됨 — 음성 만들기 가능(이 키는 목소리 목록 읽기 권한은 없음)' }; throw new Error('ElevenLabs 키에 음성 만들기 권한이 없습니다 (' + t.status + ')'); }
+      if (r.status === 401) throw new Error('ElevenLabs API 키가 맞지 않습니다'); if (!r.ok) throw new Error('ElevenLabs 연결 실패 (' + r.status + ')'); return { ok: true, message: '연결됨 — 쓸 수 있는 목소리 ' + (d.voices?.length || 0) + '개' }; }
+    if (id !== 'typecast') return { ok: true, message: '이 키는 실제로 쓸 때 확인됩니다' };
+    const list = await typecastGet('/v3/voices?model=ssfm-v31');
+    return { ok: true, message: `연결됨 — 쓸 수 있는 목소리 ${Array.isArray(list) ? list.length : 0}개` };
+  },
+  // 롱폼 목소리 저장(키는 설정 → API 키)
+  'POST /api/longform/voice': async (req) => {
+    const { provider, typecastVoiceId = '', typecastVoiceName = '', typecastRate = '+10%' } = await jsonBody(req);
+    if (!['edge', 'typecast'].includes(provider)) throw new Error('알 수 없는 음성 서비스');
+    if (!/^[+-]?\d{1,2}%$/.test(String(typecastRate))) throw new Error('속도는 +10% 같은 형식으로 적어 주세요');
+    if (typecastVoiceId && !/^(tc|uc)_[A-Za-z0-9]+$/.test(typecastVoiceId)) throw new Error('타입캐스트 목소리 ID 형식이 아닙니다');
+    if (provider === 'typecast' && !keys.get('typecast')) throw new Error('타입캐스트 API 키가 없습니다. 설정 → API 키에서 먼저 넣어 주세요');
+    config.longform = { ...(config.longform || {}), provider, typecastVoiceId, typecastVoiceName: String(typecastVoiceName).slice(0, 40), typecastRate };
+    saveConfig();
+    return { ok: true };
+  },
+  // 타입캐스트 한국어 목소리 목록(ssfm-v31). 미리듣기 주소는 타입캐스트가 준 것
+  'GET /api/longform/typecast-voices': async () => {
+    const list = await typecastGet('/v3/voices?model=ssfm-v31');
+    return (Array.isArray(list) ? list : []).map((v) => ({
+      id: v.voice_id, name: v.voice_name?.kor || v.voice_name?.eng || v.voice_id, gender: v.gender || '', age: v.age || '',
+      emotions: (v.models || []).find((m) => m.version === 'ssfm-v31')?.emotions || [], useCases: v.use_cases || [], preview: v.preview_url || ''
+    }));
+  },
+  // 고른 목소리로 빠박이 대사 한 줄 들어 보기(약 60자 = 60크레딧)
+  'GET /api/longform/voice-test': async (req, res, url) => {
+    const tts = { ...longformTts(), provider: 'typecast', typecastVoiceId: url.searchParams.get('voice') || longformTts().typecastVoiceId };
+    if (!tts.typecastApiKey) return send(res, 400, { error: '타입캐스트 API 키를 먼저 저장하세요' });
+    if (!/^(tc|uc)_[A-Za-z0-9]+$/.test(tts.typecastVoiceId)) return send(res, 400, { error: '목소리를 먼저 고르세요' });
+    const text = '서른일곱 살 빠박이는 그날도 야근 중이었다. 통장 잔고를 확인한 순간, 손이 덜덜 떨렸다.';
+    const r = await fetch('https://api.typecast.ai/v1/text-to-speech', { method: 'POST', headers: { 'content-type': 'application/json', 'X-API-KEY': tts.typecastApiKey }, body: JSON.stringify(typecastBody(text, 'normal', tts)) });
+    if (!r.ok) return send(res, r.status === 401 ? 400 : 502, { error: r.status === 401 ? 'API 키가 맞지 않습니다' : r.status === 402 ? '크레딧이 모자랍니다' : `타입캐스트 ${r.status}` });
+    res.setHeader('Cache-Control', 'no-store');
+    send(res, 200, Buffer.from(await r.arrayBuffer()), 'audio/mpeg');
   },
   'GET /api/longform/hero.png': async (req, res) => {
     const file = path.join(heroDir(), 'ref.png');
@@ -1113,7 +1265,7 @@ const routes = {
     const out = [];
     const dirs = [];
     for (const name of await fs.readdir(SHORTS()).catch(() => [])) {
-      if (name === '롱폼') continue; // 롱폼은 만든 영상의 롱폼 탭이 따로 읽는다(/api/longform/list)
+      if (name === '빠박이') continue; // 빠박이 롱폼·숏폼은 빠박이 → 만든 영상이 따로 읽는다
       const d = path.join(SHORTS(), name);
       if (!(await fs.stat(d).catch(() => null))?.isDirectory()) continue;
       // 예전 폴더(shorts 바로 아래)는 그대로, 분류 폴더면 그 안의 편들
@@ -1206,9 +1358,16 @@ const routes = {
       if (!EXTRACT_FORMATS.includes(input.format)) throw new Error('mp3 또는 mp4를 골라 주세요');
       input.url = String(input.url).trim();
     }
+    if (type === 'ppshort') {
+      if (ppshortRunning()) throw new Error('빠박이 쇼츠를 이미 만드는 중입니다. 끝난 뒤에 다시 시작하세요');
+      if (!(await readHero())) throw new Error('고정 주인공이 없습니다. 빠박이 → 롱폼에서 먼저 주인공을 등록하세요');
+      if (!keys.get('typecast')) throw new Error('타입캐스트 API 키가 없습니다. 설정 → API 키에서 넣어 주세요');
+      if (input.dir) { if (!(inPpShorts(input.dir) && existsSync(path.join(input.dir, 'input.json')))) throw new Error('이어서 만들 쇼츠 폴더를 찾을 수 없습니다'); }
+      else if (!String(input.topic || '').trim()) throw new Error('어떤 상황인지 적어 주세요');
+      if (String(input.topic || '').length > 300 || String(input.memo || '').length > 300 || String(input.intro || '').length > 40) throw new Error('상황은 300자, 요청은 300자, 첫 대사는 40자까지입니다');
+    }
     if (type === 'longform') {
       if (longformRunning()) throw new Error('롱폼을 이미 만드는 중입니다. 끝난 뒤에 다시 시작하세요');
-      needRoot();
       if (!(await readHero())) throw new Error('고정 주인공이 없습니다. 롱폼 화면에서 먼저 주인공을 등록하세요');
       if (input.dir && !(inLongform(input.dir) && existsSync(path.join(input.dir, 'input.json')))) throw new Error('이어서 만들 롱폼 폴더를 찾을 수 없습니다');
       if (String(input.topic || '').length > 200 || String(input.memo || '').length > 300) throw new Error('주제는 200자, 말투 메모는 300자까지입니다');
@@ -1225,7 +1384,7 @@ const routes = {
       }
     }
     if (type === 'write') needRoot(rootOf(naverAccountOrNone(input.account)));
-    if (['reel', 'render', 'discover'].includes(type)) needRoot();
+    if (type === 'discover') needRoot();
     if (type === 'visit' && jobs.some((j) => j.type === 'visit' && j.status === 'running')) throw new Error('답방 준비가 이미 진행 중입니다');
     return startJob(type, input, jobTypes[type]);
   },
@@ -1321,6 +1480,7 @@ const server = http.createServer(async (req, res) => {
       if (!jobTypes[job.type]) return send(res, 400, { error: '지워진 기능의 작업이라 다시 실행할 수 없습니다' });
       // 롱폼 '다시 하기' = 처음부터가 아니라 같은 폴더에서 이어서(끝난 단계는 건너뜀)
       if (job.type === 'longform' && job.result?.dir && inLongform(job.result.dir)) input = { ...job.input, dir: job.result.dir };
+      if (job.type === 'ppshort' && job.result?.dir && inPpShorts(job.result.dir)) input = { ...job.input, dir: job.result.dir };
       const again = mode === 'render' && dir ? startJob('render', { dir }, jobTypes.render) : startJob(job.type, input, jobTypes[job.type]);
       return send(res, 200, again);
     }

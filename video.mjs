@@ -111,6 +111,7 @@ async function speak(text, tone, file, tts, prosody = prosodyFor(tone, 0, tts.ra
     return { file, words: null };
   }
   if (tts.provider === 'elevenlabs') return speakEleven(plain, tone, file, tts);
+  if (tts.provider === 'typecast') return speakTypecast(plain, tone, file, tts);
   // 기본: Edge 읽어주기 음성 (키 없음, 비공식 엔드포인트라 막힐 수 있음)
   // 서버가 간헐적으로 429(요청 과다)로 연결을 거절한다(2026-10-14 실측) → 간격을 늘려 다시 시도.
   for (let attempt = 0; ; attempt += 1) {
@@ -159,9 +160,42 @@ async function speakEleven(plain, tone, file, tts) {
   return { file, words };
 }
 
+// 타입캐스트(2026-12-06): POST /v1/text-to-speech → 음성 파일(바이트) 그대로. 감정은 프리셋으로(목소리가 그 감정을 못 하면 normal로 다시).
+// 무료 요금제는 월 15,000자·동시 2개, 상업적 이용 불가·출처 표기 필요(typecast.ai/pricing/api). 글자 타이밍은 받지 않아 자막은 글자 수 비례.
+export const TYPECAST_PRESET = { normal: 'normal', emphasis: 'toneup', angry: 'angry', whisper: 'whisper', excited: 'happy' };
+export const typecastTempo = (rate) => { const n = Number(String(rate ?? '').replace('%', '')); return Number.isFinite(n) ? Math.min(2, Math.max(0.5, Math.round((1 + n / 100) * 100) / 100)) : 1; };
+export function typecastBody(plain, tone, tts, preset = TYPECAST_PRESET[tone] || 'normal') {
+  return {
+    voice_id: tts.typecastVoiceId, text: plain.slice(0, 2000), model: tts.typecastModel || 'ssfm-v31', language: 'kor',
+    prompt: { emotion_type: 'preset', emotion_preset: preset, emotion_intensity: preset === 'normal' ? 1 : 1.3 },
+    output: { audio_format: 'mp3', audio_tempo: typecastTempo(tts.rate) }
+  };
+}
+async function speakTypecast(plain, tone, file, tts) {
+  if (!tts.typecastApiKey) throw new Error('타입캐스트 API 키가 없습니다 (롱폼 → 목소리)');
+  if (!tts.typecastVoiceId) throw new Error('타입캐스트 목소리를 고르지 않았습니다 (롱폼 → 목소리)');
+  let preset = TYPECAST_PRESET[tone] || 'normal';
+  for (let attempt = 0; ; attempt += 1) {
+    const res = await fetch('https://api.typecast.ai/v1/text-to-speech', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'X-API-KEY': tts.typecastApiKey },
+      body: JSON.stringify(typecastBody(plain, tone, tts, preset))
+    });
+    if (res.ok) {
+      await fs.writeFile(file, Buffer.from(await res.arrayBuffer()));
+      await fs.writeFile(`${file}.json`, 'null');
+      return { file, words: null };
+    }
+    const detail = (await res.text().catch(() => '')).slice(0, 200);
+    if ((res.status === 400 || res.status === 422) && preset !== 'normal') { tts.log?.(`  타입캐스트: 이 목소리는 '${preset}' 감정을 못 해 보통으로 다시`); preset = 'normal'; continue; }
+    if ((res.status === 429 || res.status >= 500) && attempt < 4) { const wait = 5000 * 2 ** attempt; tts.log?.(`  타입캐스트 ${res.status} — ${wait / 1000}초 뒤 다시 시도 (${attempt + 1}/4)`); await sleep(wait); continue; }
+    const why = { 401: 'API 키가 맞지 않습니다', 402: '크레딧이 모자랍니다(무료는 월 15,000자)', 403: '이 목소리·모델을 쓸 권한이 없습니다', 404: '목소리를 찾을 수 없습니다' }[res.status];
+    throw new Error(`타입캐스트 ${res.status}: ${why || detail || '알 수 없는 오류'}`);
+  }
+}
+
 // 같은 문장·감정·목소리면 저장해 둔 음성을 쓴다 → 다시 렌더링해도 TTS를 다시 부르지 않고, 실패 지점부터 이어진다.
 async function speakCached(text, tone, cacheDir, tts, prosody) {
-  const voiceKey = tts.provider === 'elevenlabs' ? [tts.elevenVoiceId, tts.elevenModel] : [tts.voice, tts.googleVoice, prosody];
+  const voiceKey = tts.provider === 'elevenlabs' ? [tts.elevenVoiceId, tts.elevenModel] : tts.provider === 'typecast' ? [tts.typecastVoiceId, tts.typecastModel, tts.rate] : [tts.voice, tts.googleVoice, prosody];
   const key = createHash('sha1').update(JSON.stringify([tts.provider || 'edge', ...voiceKey, tone, spoken(text)])).digest('hex').slice(0, 16);
   const file = path.join(cacheDir, `${key}.mp3`);
   const hit = await fs.stat(file).then((s) => s.size > 0).catch(() => false);
@@ -264,7 +298,7 @@ export async function buildVoice(scene, index, work, cacheDir, tts, log) {
     // 문장 하나: (ElevenLabs가 아니면) 가벼운 음색 보정 → 감정별 체감 음량 맞춤 → 앞뒤 아주 짧게 페이드(이음새 '딱' 소리 방지) → 쉼
     // 음량은 먼저 재고 문장 전체를 같은 만큼 올리고 내린다. 한 번에 자동 맞춤(loudnorm 1패스)은 짧은 문장에서 1.5dB씩 빗나가고
     // 문장 안에서 크기가 출렁여 부자연스러웠다(2026-10-16 실측).
-    const color = tts.provider === 'elevenlabs' ? '' : TONES[tone].fx;
+    const color = ['elevenlabs', 'typecast'].includes(tts.provider) ? '' : TONES[tone].fx; // 감정을 실제로 연기하는 서비스는 음색 보정을 안 한다
     const gain = TONES[tone].lufs - await loudness(raw.file, color);
     const fx = [
       color, `volume=${gain.toFixed(2)}dB`, 'alimiter=limit=0.89:level=false',
