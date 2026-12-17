@@ -38,13 +38,14 @@ const exclusive = (job) => { const run = queue.then(job, job); queue = run.catch
 // 계정을 지우기 전에: 그 프로필이 열려 있으면 닫고, 넘겨 줄 쿠키도 버린다
 export const forget = (profile) => exclusive(async () => { if (ctx && ctxProfile === profile) await closeCtx(); carried.delete(profile); });
 
+// headless: true / false(보이는 창, 로그인용) / 'offscreen'(창은 띄우되 화면 밖 — 브랜드 커넥트는 headless 연결을 끊는다, 2026-12-17 실측)
 async function context(config, profile, headless = config.headless !== false) {
   clearTimeout(idleTimer);
   if (ctx && (ctxHeadless !== headless || ctxProfile !== profile)) await closeCtx();
   if (!ctx) {
     ctx = await chromium.launchPersistentContext(profileDir(profile), {
-      executablePath: config.chromePath, headless, viewport: { width: 1280, height: 900 },
-      args: ['--disable-blink-features=AutomationControlled'], locale: 'ko-KR'
+      executablePath: config.chromePath, headless: headless === true, viewport: { width: 1280, height: 900 },
+      args: ['--disable-blink-features=AutomationControlled', ...(headless === 'offscreen' ? ['--window-position=-32000,-32000'] : [])], locale: 'ko-KR'
     });
     ctxHeadless = headless;
     ctxProfile = profile;
@@ -154,6 +155,89 @@ export async function hotKeywords(config, profile) {
         category, items: list.map(({ query, rank, rankChange }) => ({ query, rank, change: rankChange ?? null }))
       }))
     };
+  });
+}
+
+// ---- 쇼핑 커넥트(브랜드 커넥트): 상품 검색·링크 발급·상품 리뷰 (2026-12-17 정찰) ----
+// gw-brandconnect API를 페이지 밖에서 부르면 403(화면 JS가 붙이는 헤더 필요) → 핫 키워드처럼 화면을 열고 응답을 받아 쓴다.
+// headless는 brandconnect.naver.com이 연결을 끊어서 화면 밖 창('offscreen')으로 연다. 위장(User-Agent 등)은 하지 않는다.
+const BC = 'https://brandconnect.naver.com';
+const offscreen = (config, profile, work) => withPage(config, profile, work, 'offscreen');
+const shopSearchUrl = (channel, query) => `${BC}/${channel}/affiliate/products/search?query=${encodeURIComponent(query)}&tab=product`;
+// 첫 화면이 /<크리에이터 채널 번호>/affiliate/products 로 보낸다. 로그인 안 됐으면 /about(소개)에 머문다
+async function shopChannel(page) {
+  await page.goto(`${BC}/`, { waitUntil: 'commit', timeout: 60_000 });
+  await page.waitForURL(/brandconnect\.naver\.com\/(\d+\/|about)|nid\.naver\.com/, { timeout: 30_000 }).catch(() => {});
+  const channel = page.url().match(/brandconnect\.naver\.com\/(\d+)\//)?.[1];
+  if (channel) return channel;
+  throw new Error(/about|nid\.naver/.test(page.url())
+    ? '브랜드 커넥트에 로그인돼 있지 않습니다 — 설정 → 계정 관리에서 이 계정으로 다시 로그인해 주세요(로그인 상태 유지 체크)'
+    : '브랜드 커넥트 크리에이터 공간을 찾지 못했습니다 — 이 계정이 쇼핑 커넥트에 가입돼 있는지 확인하세요');
+}
+
+// 키워드 검색 결과(네이버 랭킹 순, 최대 100개). 응답: data[] — 필드는 shopconnect.mjs toCandidates 참고
+export async function shopSearch(config, profile, query) {
+  return offscreen(config, profile, async (page) => {
+    const channel = await shopChannel(page);
+    const got = page.waitForResponse((r) => r.url().includes('/affiliate/query/affiliate-products/search-by-query?'), { timeout: 45_000 });
+    await page.goto(shopSearchUrl(channel, query), { waitUntil: 'commit', timeout: 60_000 });
+    const res = await got.catch(() => null);
+    if (!res) throw new Error('상품 검색 결과를 받지 못했습니다 — 브랜드 커넥트 화면이 바뀌었을 수 있습니다');
+    if (!res.ok()) throw new Error(`상품 검색이 거절됐습니다 (${res.status()}) — 로그인 상태를 확인하세요`);
+    return { channel, items: (await res.json().catch(() => null))?.data || [] };
+  });
+}
+
+// 링크 발급: 상품명으로 검색한 화면에서 그 상품 카드의 [링크 발급]을 누르고 발급 응답의 naver.me 주소를 읽는다.
+// 이미 발급된 상품이면 버튼이 [링크 복사] — 복사 응답에서 읽는다. 클립보드는 읽지 않는다.
+// 응답: POST /affiliate/command/affiliate-urls?affiliateProductId= → {affiliateUrlId, url}, GET /affiliate/query/affiliate-urls/copy?affiliateProductId= → {shortenUrl}
+export async function shopIssueLink(config, profile, { id, name }) {
+  return offscreen(config, profile, async (page) => {
+    // 버튼이 링크를 이 PC 클립보드에 넣어 사용자가 복사해 둔 것을 덮는다(2026-12-17 실측) → 이 화면에서만 클립보드 쓰기를 빈 동작으로
+    await page.addInitScript(() => {
+      if (navigator.clipboard) { navigator.clipboard.writeText = async () => {}; navigator.clipboard.write = async () => {}; }
+      const exec = document.execCommand.bind(document);
+      document.execCommand = (cmd, ...rest) => (String(cmd).toLowerCase() === 'copy' ? true : exec(cmd, ...rest));
+    });
+    const channel = await shopChannel(page);
+    await page.goto(shopSearchUrl(channel, name), { waitUntil: 'commit', timeout: 60_000 });
+    const btn = page.locator(`li:has(a[href$="/affiliate/products/${id}"]) button`).filter({ hasText: /링크 (발급|복사)/ }).first();
+    for (let i = 0; i < 20 && !(await btn.count()); i += 1) { await sleep(800); if (i > 4) await page.mouse.wheel(0, 1500); }
+    if (!(await btn.count())) throw new Error('검색 화면에서 그 상품 카드를 찾지 못했습니다');
+    const got = page.waitForResponse((r) => r.url().includes(`affiliateProductId=${id}`) && /\/affiliate\/(command\/affiliate-urls|query\/affiliate-urls\/copy)\?/.test(r.url()), { timeout: 30_000 });
+    await btn.scrollIntoViewIfNeeded().catch(() => {});
+    await btn.click();
+    const res = await got.catch(() => null);
+    if (!res) throw new Error('링크 발급 응답을 받지 못했습니다');
+    if (!res.ok()) throw new Error(`링크 발급이 거절됐습니다 (${res.status()})`);
+    const body = await res.json().catch(() => ({}));
+    await page.getByRole('button', { name: '확인' }).first().click({ timeout: 5000 }).catch(() => {}); // 발급 안내 창
+    const url = body.url || body.shortenUrl || '';
+    if (!/^https:\/\/naver\.me\/\w+$/.test(url)) throw new Error('발급된 링크를 읽지 못했습니다');
+    return url;
+  });
+}
+
+// 상품 페이지(스마트스토어·브랜드스토어)가 스스로 부르는 리뷰 응답을 모은다: 요약(product-summary)·요약 태그(summary-tag)·리뷰 목록(query-pages, 랭킹순 20개)
+// 막히거나 못 받으면 빈 채로 돌려준다(글은 별점·리뷰 수로 계속). 리뷰를 더 받으려고 쪽을 넘기지는 않는다.
+export async function shopReviews(config, profile, productUrl) {
+  return offscreen(config, profile, async (page) => {
+    const got = { summary: null, tags: null, pages: [] };
+    page.on('response', async (r) => {
+      const u = r.url();
+      if (!u.includes('/contents/reviews/') || !r.ok()) return;
+      if (/\/product-summary\/\d+\?/.test(u)) got.summary ||= await r.json().catch(() => null);
+      else if (/\/summary-tag\/\d+/.test(u)) got.tags ||= await r.json().catch(() => null);
+      else if (/\/query-pages(\?|$)/.test(u)) { const body = await r.json().catch(() => null); if (body) got.pages.push(body); }
+    });
+    await page.goto(productUrl, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+    for (let i = 0; i < 12 && !got.pages.length; i += 1) { await page.mouse.wheel(0, 1500); await sleep(700); }
+    if (!got.pages.length) {
+      await page.locator('a, button, [role=tab]').filter({ hasText: /^\s*리뷰/ }).first().click({ timeout: 5000 }).catch(() => {});
+      for (let i = 0; i < 10 && !got.pages.length; i += 1) await sleep(800);
+    }
+    await sleep(1000); // 요약 태그가 리뷰 목록보다 늦게 올 때가 있다
+    return { url: page.url(), title: await page.title(), ...got };
   });
 }
 

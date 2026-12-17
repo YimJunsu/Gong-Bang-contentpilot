@@ -182,6 +182,15 @@ export const TOURS = {
     ] },
     { target: 'products-run', title: '모두 생성', body: ['줄마다 진행 상태가 보입니다. 앞 줄이 실패해도 다음 줄은 계속 씁니다. 다 쓴 글은 줄 아래 제목을 눌러 미리보고, 네이버 임시저장함에서 확인해 발행하세요.'] }
   ],
+  shopconnect: [
+    { title: '쇼핑 커넥트', body: [
+      '키워드로 **네이버 쇼핑 커넥트** 상품을 찾고, 고른 상품마다 **링크 발급 → 리뷰 정리 → 착용·사용 사진 → 글 → 임시저장**까지 합니다. 대가성 문구와 글 끝 링크 카드도 자동으로 넣습니다. 발행은 직접 하세요.',
+      '기본 네이버 계정이 브랜드 커넥트(쇼핑 커넥트)에 가입·로그인돼 있어야 합니다. 로그인할 때 **로그인 상태 유지**를 체크하세요.'
+    ] },
+    { target: 'shop-search', title: '키워드', body: ['직접 넣거나, **요일별 키워드**를 정해 두면 화면을 열 때 오늘 키워드가 채워집니다. **상품 찾기**를 누르면 네이버 랭킹 순 상품을 받아 옵니다(30초쯤).'] },
+    { target: 'shop-list', title: '상품 고르기', body: ['**리뷰 많은 순·별점 순**으로 바꿔 볼 수 있습니다. 글로 만들 상품을 체크하세요(최대 5개). **발급됨**은 이미 링크를 받은 상품입니다.'] },
+    { target: 'shop-run', title: '글 만들기', body: ['상품마다 **착용·사용 장면 요청**을 적을 수 있습니다(선택). 착용샷 모델은 블로그 폴더 규칙을 따릅니다.', '직접 써 본 상품이 아니므로 리뷰에서 반복되는 반응만 씁니다. 한 편에 12분쯤, 차례로 씁니다.'] }
+  ],
   autoposts: [
     { title: '글 자동화', body: [
       '핫 키워드·숏텐츠에서 AI가 주제를 골라 **글 쓰기 → 임시저장**까지 해 둡니다. **발행은 직접** 하세요. 한 편에 12분쯤 걸립니다.',
@@ -238,7 +247,7 @@ export const TOURS = {
 };
 TOURS.topics.push(...TOURS.shortents); // 주제 찾기 화면은 두 탭 안내를 이어서(없는 탭 요소는 가운데에 뜬다)
 // 화면 → 그 화면 안내
-export const TOUR_OF_TAB = { visits: 'visits', auto: 'autoposts', autoposts: 'autoposts', products: 'products', longform: 'longform', ppshorts: 'ppshorts', pplist: 'pplist', insta: 'soon', threads: 'soon', soon: 'soon', extract: 'extract', shortlist: 'shortlist', topics: 'topics', home: 'home', reward: 'topics', shortents: 'topics', campaigns: 'campaigns', write: 'write', ssul: 'shorts', shorts: 'shorts', shortform: 'shorts', reel: 'shorts', clip: 'shorts', character: 'shorts', autoshorts: 'shorts', posts: 'posts', jobs: 'jobs', settings: 'settings' };
+export const TOUR_OF_TAB = { visits: 'visits', auto: 'autoposts', autoposts: 'autoposts', products: 'products', shopconnect: 'shopconnect', longform: 'longform', ppshorts: 'ppshorts', pplist: 'pplist', insta: 'soon', threads: 'soon', soon: 'soon', extract: 'extract', shortlist: 'shortlist', topics: 'topics', home: 'home', reward: 'topics', shortents: 'topics', campaigns: 'campaigns', write: 'write', ssul: 'shorts', shorts: 'shorts', shortform: 'shorts', reel: 'shorts', clip: 'shorts', character: 'shorts', autoshorts: 'shorts', posts: 'posts', jobs: 'jobs', settings: 'settings' };
 
 const GAP = 14, W = 400;
 export function Tour({ steps, onClose, go }) {

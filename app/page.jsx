@@ -5,6 +5,7 @@ import { DialogProvider, useDialog } from './dialog';
 import { createPortal } from 'react-dom';
 import { LENGTH_NAMES, lengthText, uploadTitle, hashtagsOf } from '../shorts-kinds.mjs';
 import Campaigns from './campaigns';
+import { sortCandidates, DAYS as SHOP_DAYS, MAX_PICKS as SHOP_MAX, SHOW as SHOP_SHOW } from '../shopconnect.mjs';
 
 // 서버(server.mjs)는 x-bh 헤더가 없는 POST를 막는다 (다른 사이트발 요청 차단)
 async function api(path, opts = {}) {
@@ -22,7 +23,7 @@ const Emoji = ({ name, size = 22 }) => <img className="emoji" src={`/emoji/${nam
 // 메뉴는 하는 일(블로그 / 숏폼) 기준으로 묶는다(2026-11-20 사용자 결정). 맨 아래 묶음(group '')은 구분선 아래
 const MENU = [
   { group: null, items: [['home', '홈', 'chart']] },
-  { group: '블로그', items: [['topics', '주제 찾기', 'fire'], ['write', '글 쓰기', 'memo'], ['autoposts', '글 자동화', 'robot'], ['products', '오늘의 상품', 'camera'], ['posts', '글 목록', 'books'], ['campaigns', '체험단', 'news'], ['visits', '댓글 답방', 'check']] },
+  { group: '블로그', items: [['topics', '주제 찾기', 'fire'], ['write', '글 쓰기', 'memo'], ['autoposts', '글 자동화', 'robot'], ['products', '오늘의 상품', 'camera'], ['shopconnect', '쇼핑 커넥트', 'link'], ['posts', '글 목록', 'books'], ['campaigns', '체험단', 'news'], ['visits', '댓글 답방', 'check']] },
   // 빠박이: 유튜브 채널 '시간도둑 빠박이' 전용(고정 캐릭터 영상). 숏폼은 캐릭터 없는 영상(썰, 나중에 연예인·웃긴 영상)용 — 2026-12-06 사용자 결정
   { group: '빠박이', items: [['longform', '롱폼', 'clapper'], ['ppshorts', '쇼츠', 'sparkles'], ['pplist', '만든 영상', 'clapper']] },
   { group: '숏폼', items: [['ssul', '썰 만들기', 'clapper'], ['shortlist', '만든 영상', 'clapper']] },
@@ -32,7 +33,7 @@ const MENU = [
 // 예전 메뉴 주소(알림·저장된 탭·투어) → 지금 화면
 // 숏폼은 썰만 남김(2026-11-30, 나머지는 사용자가 다시 설계)
 const OLD_TAB = { reward: 'topics', shortents: 'topics', character: 'ssul', shorts: 'ssul', reel: 'ssul', clip: 'ssul', shortform: 'ssul', autoshorts: 'ssul', auto: 'autoposts', insta: 'soon', threads: 'soon' };
-const TYPE = { write: '글 생성', draft: '임시저장', discover: '수집·추천', scrape: '화면 읽기', reel: '썰 숏폼 생성', render: '숏폼 렌더링', visit: '답방 준비', extract: 'mp3·mp4 추출', autopost: '글 자동화', products: '오늘의 상품', longform: '롱폼' };
+const TYPE = { write: '글 생성', draft: '임시저장', discover: '수집·추천', scrape: '화면 읽기', reel: '썰 숏폼 생성', render: '숏폼 렌더링', visit: '답방 준비', extract: 'mp3·mp4 추출', autopost: '글 자동화', products: '오늘의 상품', shopsearch: '쇼핑 커넥트 검색', shopconnect: '쇼핑 커넥트 글', longform: '롱폼' };
 const STATUS = { running: ['hourglass', '진행 중'], done: ['check', '완료'], failed: ['cross', '실패'] };
 
 // 오래 걸리는 일(새로고침·로그인 창·세션 확인)은 다른 화면에 다녀와도 '진행 중'이 남아야 한다.
@@ -289,6 +290,7 @@ export default function Page() {
     ssul: <SsulPage config={state?.config} reload={loadState} startJob={startJob} jobs={jobs} go={go} />,
     autoposts: <AutoPosts jobs={jobs} go={go} />,
     products: <Products jobs={jobs} naver={naverOf(state?.config)} categories={state?.categories || []} hasRules={state?.hasRules} rootOk={state?.rootOk} root={state?.root} engine={state?.config?.engine} startJob={startJob} go={go} />,
+    shopconnect: <ShopConnect jobs={jobs} naver={naverOf(state?.config)} categories={state?.categories || []} hasRules={state?.hasRules} rootOk={state?.rootOk} root={state?.root} engine={state?.config?.engine} startJob={startJob} reload={loadState} go={go} />,
     longform: <Longform jobs={jobs} startJob={startJob} go={go} />,
     ppshorts: <PpShorts jobs={jobs} startJob={startJob} go={go} />,
     pplist: <PpList go={go} />,
@@ -1749,6 +1751,170 @@ function Products({ jobs, naver, categories, hasRules, rootOk, root, engine: def
         <p className="muted" style={{ marginBottom: 0 }}>{running ? `쓰는 중 — ${last.result?.made?.length || 0}/${lastUrls.length}편 임시저장 (한 편에 12분쯤, 차례로 씁니다)` : `줄마다 한 편씩 차례로 씁니다(최대 ${ROW_MAX}줄). 쿠팡 같은 외부 링크 글은 3편 중 1편 정도만 넣으라는 블로그 운영 기준이 있으니 한꺼번에 많이 만들기 전에 확인하세요.`}</p>
         {last && !running && <div className="row" style={{ gap: 8, marginTop: 10 }}><button className="btn" onClick={() => go('jobs')}>작업 로그</button></div>}
       </section>
+    </>
+  );
+}
+
+// ---- 쇼핑 커넥트: 키워드(직접·요일별) → 브랜드 커넥트 상품 후보 → 골라서 링크 발급·리뷰·착용샷 글·임시저장. 설계 docs/superpowers/specs/2026-12-17-쇼핑커넥트-design.md ----
+const SC_SORTS = [['rank', '네이버 랭킹'], ['reviews', '리뷰 많은 순'], ['rating', '별점 순']];
+const won = (n) => `${Number(n || 0).toLocaleString('ko-KR')}원`;
+let scPickStore = { at: '', ids: {} }; // 고른 상품·장면 메모 — 메뉴를 옮겨도 남게 화면 밖에. 새 검색(at이 바뀜)이면 비운다
+
+function WeekdayEditor({ weekdays, saved }) {
+  const [form, setForm] = useState(null);
+  useEffect(() => { if (weekdays && !form) setForm(weekdays.map((list) => list.join(', '))); }, [weekdays, form]);
+  if (!form) return null;
+  return (
+    <details className="sc-week">
+      <summary>요일별 키워드 정하기</summary>
+      <p className="muted">요일마다 쉼표로 여러 개 넣을 수 있습니다. 화면을 열면 오늘 요일의 키워드가 검색 칸에 채워집니다.</p>
+      <div className="sc-week-grid">
+        {SHOP_DAYS.map((d, i) => (
+          <label key={d} className="field"><span>{d}</span>
+            <input value={form[i]} maxLength={300} placeholder={i === 1 ? '예: 가방, 백팩' : ''} onChange={(e) => setForm((f) => f.map((v, n) => (n === i ? e.target.value : v)))} />
+          </label>
+        ))}
+      </div>
+      <Action run={async () => { const r = await post('/api/shopconnect/weekdays', { weekdays: form }); setForm(r.weekdays.map((list) => list.join(', '))); await saved(); }}>요일표 저장</Action>
+    </details>
+  );
+}
+
+function ShopConnect({ jobs, naver, categories, hasRules, rootOk, root, engine: defaultEngine, startJob, reload, go }) {
+  const [info, load] = useApiData('/api/shopconnect');
+  useEffect(() => { load(); }, [load]);
+  const todayList = info?.weekdays?.[new Date().getDay()] || [];
+  const [query, setQuery] = useState('');
+  const [typed, setTyped] = useState(false);
+  useEffect(() => { if (!typed && todayList[0]) setQuery(todayList[0]); }, [typed, todayList[0]]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [sort, setSort] = useSticky('shopconnect-sort', 'rank');
+  const [picked, setPickedState] = useState(scPickStore);
+  const [engine, setEngine] = useState(defaultEngine || 'codex');
+  useEffect(() => { if (defaultEngine) setEngine(defaultEngine); }, [defaultEngine]);
+  const [cat, setCat] = useState('');
+  const [acct, setAcct] = useState('');
+  const account = acct || naver.def?.id || '';
+  const folder = useFolder(account, account === (naver.def?.id || ''), { categories, rootOk, hasRules, root });
+  const lastSearch = jobs.find((j) => j.type === 'shopsearch');
+  const searching = lastSearch?.status === 'running';
+  const lastMake = jobs.find((j) => j.type === 'shopconnect');
+  const making = lastMake?.status === 'running';
+  useEffect(() => { if (lastSearch && !searching) load(); }, [lastSearch?.id, searching, load]); // 검색이 끝나면 후보를 다시 읽는다
+  const last = info?.last;
+  const chosen = picked.at === last?.at ? picked.ids : {};
+  const setChosen = (fn) => { const v = { at: last?.at || '', ids: fn(chosen) }; scPickStore = v; setPickedState(v); };
+  const toggle = (id) => setChosen((ids) => {
+    if (id in ids) { const { [id]: _, ...rest } = ids; return rest; }
+    return Object.keys(ids).length >= SHOP_MAX ? ids : { ...ids, [id]: '' };
+  });
+  const list = last ? sortCandidates(last.items, sort).slice(0, SHOP_SHOW) : [];
+  const byId = new Map((last?.items || []).map((c) => [c.id, c]));
+  const chosenIds = Object.keys(chosen).filter((id) => byId.has(id));
+  const searchFailed = lastSearch?.status === 'failed' && (!last || lastSearch.startedAt > last.at) ? lastSearch.error : '';
+  // 상품마다 진행 상태: 마지막 글 만들기 작업에서 찾는다
+  const stateOf = (id) => {
+    const ids = (lastMake?.input?.picks || []).map((p) => p.id);
+    if (!lastMake || !ids.includes(id)) return null;
+    const made = (lastMake.result?.made || []).find((m) => m.id === id);
+    const failed = (lastMake.result?.failed || []).find((m) => m.id === id);
+    if (made) return { text: '완료', cls: 'done', dir: made.postDir, title: made.title };
+    if (failed) return { text: failed.postDir ? '글은 썼지만 임시저장 실패' : '실패', cls: 'failed', dir: failed.postDir, title: failed.title, why: failed.why };
+    if (!making) return null;
+    return ids.indexOf(id) === (lastMake.result?.made?.length || 0) + (lastMake.result?.failed?.length || 0) ? { text: '쓰는 중', cls: 'running' } : { text: '대기', cls: 'wait' };
+  };
+  const shown = making ? (lastMake.input.picks || []).map((p) => p.id) : chosenIds;
+  return (
+    <>
+      <Head title="쇼핑 커넥트" desc="키워드로 쇼핑 커넥트 상품을 찾고, 고른 상품마다 링크 발급 → 리뷰 정리 → 착용·사용 사진 → 글 → 임시저장까지 해 둡니다. 발행은 직접 하세요" />
+      {folder.rootOk === false && <p className="note" style={{ marginBottom: 18 }}>이 계정의 작업 폴더가 지정되지 않았거나 없어 글을 쓸 수 없습니다. <a href="#" onClick={(e) => { e.preventDefault(); go('settings'); }}>설정</a>에서 지정하세요.</p>}
+      <section className="panel" data-tour="shop-search">
+        <div className="row" style={{ alignItems: 'flex-end' }}>
+          <label className="field" style={{ flex: '1 1 260px', marginBottom: 0 }}><span>키워드</span>
+            <input value={query} maxLength={40} placeholder="예: 겨울 모자" onChange={(e) => { setTyped(true); setQuery(e.target.value); }} />
+          </label>
+          <AccountPick list={naver.list} value={account} onChange={(id) => { setAcct(id); setCat(''); }} />
+          <Action primary loading track="shopsearch" busy={searching} run={() => startJob({ type: 'shopsearch', query, account }, { stay: true })}>상품 찾기</Action>
+        </div>
+        {todayList.length > 0 && (
+          <div className="chips"><span className="muted">오늘({SHOP_DAYS[new Date().getDay()]}) 키워드</span>
+            {todayList.map((k) => <button key={k} type="button" className={`chip sc-kw${query === k ? ' on' : ''}`} onClick={() => { setTyped(true); setQuery(k); }}>{k}</button>)}
+          </div>
+        )}
+        {searching && <p className="muted" style={{ marginBottom: 0 }}>브랜드 커넥트에서 찾는 중… (30초쯤)</p>}
+        {searchFailed && <p className="warn-line">{searchFailed}</p>}
+        <WeekdayEditor weekdays={info?.weekdays} saved={async () => { await load(); await reload(); }} />
+      </section>
+      {last && (
+        <section className="panel" data-tour="shop-list">
+          <h2 className="panel-title">'{last.query}' 상품 {last.items.length}개
+            <span className="muted" style={{ fontWeight: 400, fontSize: 13, marginLeft: 8 }}>{when(last.at)}</span>
+            <span className="tools">
+              <span className="segment" role="group" aria-label="정렬">
+                {SC_SORTS.map(([id, name]) => <button key={id} type="button" className={sort === id ? 'on' : ''} onClick={() => setSort(id)}>{name}</button>)}
+              </span>
+            </span>
+          </h2>
+          {!list.length ? <Empty title="상품이 없습니다">다른 키워드로 찾아보세요</Empty> : (
+            <div className="sc-grid">
+              {list.map((c) => {
+                const on = c.id in chosen;
+                return (
+                  <label key={c.id} className={`sc-card${on ? ' on' : ''}`}>
+                    <img src={c.image} alt="" loading="lazy" referrerPolicy="no-referrer" />
+                    <span className="sc-body">
+                      <span className="sc-top">
+                        <input type="checkbox" checked={on} disabled={making || (!on && chosenIds.length >= SHOP_MAX)} onChange={() => toggle(c.id)} aria-label={`${c.name} 고르기`} />
+                        <span className="sc-com">수수료 {c.commission}%</span>
+                        {c.link && <span className="sc-issued">발급됨</span>}
+                        <span className="muted sc-rank">{c.rank}위</span>
+                      </span>
+                      <b className="sc-name">{c.name}</b>
+                      <span className="muted">{c.store}</span>
+                      <span>{c.discount > 0 && <><s className="muted">{won(c.price)}</s> <b className="sc-off">{c.discount}%</b> </>}<b>{won(c.salePrice)}</b></span>
+                      <span className="sc-rate">★ {c.rating || '-'} · 리뷰 {c.reviews.toLocaleString('ko-KR')}</span>
+                      <a className="plain-link" href={c.productUrl} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>상품 페이지</a>
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+      {last && (
+        <section className="panel" data-tour="shop-run">
+          <h2 className="panel-title">고른 상품 {shown.length}/{SHOP_MAX}</h2>
+          {!shown.length && <p className="muted">위 목록에서 글로 만들 상품을 체크하세요(최대 {SHOP_MAX}개).</p>}
+          {shown.map((id) => {
+            const c = byId.get(id) || (lastMake?.input?.picks || []).find((p) => p.id === id);
+            const st = stateOf(id);
+            return (
+              <div key={id} className="sc-pick">
+                <div className="row" style={{ gap: 8 }}><b>{c?.name}</b>{st && <span className={`status ${st.cls}`}>{st.text}</span>}</div>
+                {!making && <input value={chosen[id] || ''} maxLength={300} placeholder="착용·사용 장면 요청 (선택) — 예: 출근길 지하철에서 메는 모습" onChange={(e) => setChosen((ids) => ({ ...ids, [id]: e.target.value }))} />}
+                {st?.dir && <a className="plain-link" href={`/api/postfile/${b64url(st.dir)}/`} target="_blank" rel="noreferrer">{st.title || '글 미리보기'}</a>}
+                {st?.why && <p className="warn-line">{st.why}</p>}
+              </div>
+            );
+          })}
+          <div className="grid2" style={{ marginTop: 14 }}>
+            <label className="field"><span>분류</span>
+              <select value={cat} onChange={(e) => setCat(e.target.value)} disabled={making}>
+                <option value="">규칙에 따라 자동</option>{(folder.categories || []).filter((x) => x.id).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+              </select>
+            </label>
+            <div className="field"><span>AI 엔진</span><Engine value={engine} onChange={setEngine} /></div>
+          </div>
+          <div className="row">
+            <Action primary big loading busy={making} run={async () => {
+              if (!chosenIds.length) throw new Error('글로 만들 상품을 골라 주세요');
+              await startJob({ type: 'shopconnect', picks: chosenIds.map((id) => ({ id, memo: chosen[id] })), engine, category: cat }, { stay: true });
+            }}>글 만들기 → 임시저장</Action>
+            {lastMake && !making && <button className="btn" onClick={() => go('jobs')}>작업 로그</button>}
+          </div>
+          <p className="muted" style={{ marginBottom: 0 }}>{making ? `쓰는 중 — ${lastMake.result?.made?.length || 0}/${shown.length}편 임시저장 (한 편에 12분쯤, 차례로 씁니다)` : '고른 순서대로 한 편씩 씁니다. 링크를 발급하지 못한 상품은 글을 쓰지 않습니다. 발급할 때 링크가 이 PC 클립보드에 복사될 수 있습니다.'}</p>
+        </section>
+      )}
     </>
   );
 }

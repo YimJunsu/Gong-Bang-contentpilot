@@ -26,6 +26,7 @@ import { youtubeUrl, extract, EXTRACT_FORMATS } from './ytdl.mjs';
 import { networkSettings } from './network.mjs';
 import * as autopost from './autopost.mjs';
 import * as products from './products.mjs';
+import * as shop from './shopconnect.mjs';
 import * as lf from './longform.mjs';
 import { runLongform } from './longform-run.mjs';
 import * as pps from './ppshorts.mjs';
@@ -136,16 +137,16 @@ function startJob(type, input, work) {
 }
 
 // 끝난 작업을 Windows 알림으로 알린다 (설정에서 끌 수 있다). 누르면 작업 로그가 열린다
-const JOB_NAMES = { extract: 'mp3·mp4 추출', autopost: '글 자동화', products: '오늘의 상품', longform: '롱폼', ppshort: '빠박이 쇼츠', write: '글 생성', draft: '임시저장', discover: '수집·추천', reel: '썰 숏폼 생성', render: '숏폼 렌더링', visit: '답방 준비' };
+const JOB_NAMES = { extract: 'mp3·mp4 추출', autopost: '글 자동화', products: '오늘의 상품', shopsearch: '쇼핑 커넥트 검색', shopconnect: '쇼핑 커넥트 글',longform: '롱폼', ppshort: '빠박이 쇼츠', write: '글 생성', draft: '임시저장', discover: '수집·추천', reel: '썰 숏폼 생성', render: '숏폼 렌더링', visit: '답방 준비' };
 function announce(job) {
   if (config.notify === false || !JOB_NAMES[job.type]) return;
-  const what = job.input.topic || path.basename(job.input.postDir || job.input.dir || '') || '';
+  const what = job.input.topic || job.input.query || path.basename(job.input.postDir || job.input.dir || '') || '';
   const minutes = Math.max(1, Math.round((Date.parse(job.endedAt) - Date.parse(job.startedAt)) / 60000));
   const title = `${JOB_NAMES[job.type]} ${job.status === 'done' ? '완료' : '실패'}${what ? ` · ${what}` : ''}`;
   const body = job.status === 'done'
-    ? (job.type === 'discover' ? `추천 주제 ${job.result?.picks ?? 0}개 · ` : ['autopost', 'products'].includes(job.type) ? `임시저장 ${job.result?.made?.length ?? 0}편 · ` : '') + `${minutes}분 걸림. 눌러서 결과 보기`
+    ? (job.type === 'discover' ? `추천 주제 ${job.result?.picks ?? 0}개 · ` : job.type === 'shopsearch' ? `후보 ${job.result?.count ?? 0}개 · ` : ['autopost', 'products', 'shopconnect'].includes(job.type) ? `임시저장 ${job.result?.made?.length ?? 0}편 · ` : '') + `${minutes}분 걸림. 눌러서 결과 보기`
     : String(job.error || '').slice(0, 120);
-  notify(title, body, `http://localhost:${config.port}/?tab=${job.type === 'discover' ? 'home' : job.type === 'autopost' ? 'autoposts' : job.type === 'products' ? 'products' : job.type === 'longform' ? 'longform' : job.type === 'ppshort' ? 'ppshorts' : 'jobs'}`);
+  notify(title, body, `http://localhost:${config.port}/?tab=${job.type === 'discover' ? 'home' : job.type === 'autopost' ? 'autoposts' : job.type === 'products' ? 'products' : ['shopsearch', 'shopconnect'].includes(job.type) ? 'shopconnect' :job.type === 'longform' ? 'longform' : job.type === 'ppshort' ? 'ppshorts' : 'jobs'}`);
 }
 
 const POST_RE = /^POST_DIR=(.+)$/m;
@@ -574,6 +575,69 @@ const jobTypes = {
       const postDir = child.result?.postDir && existsSync(child.result.postDir) ? child.result.postDir : '';
       const title = postDir ? (await readMeta(postDir))?.title || '' : '';
       const row = { url: item.url, job: child.id, ...(title ? { title } : {}), ...(postDir ? { postDir } : {}), ...(child.error ? { why: child.error } : {}) };
+      (child.status === 'done' ? job.result.made : job.result.failed).push(row); saveJobs();
+      log(`  ${child.status === 'done' ? `임시저장까지 완료${title ? `: ${title}` : ''}` : postDir ? `글은 썼지만 임시저장 실패: ${child.error}` : `실패: ${child.error}`}`);
+    }
+    if (!job.result.made.length) throw new Error('임시저장까지 끝낸 글이 없습니다. 작업 로그를 확인하세요');
+    return job.result;
+  },
+  // 쇼핑 커넥트 검색: 키워드로 브랜드 커넥트 상품 후보를 받아 data/shopconnect.json에 둔다(화면이 보여 주고 사용자가 고른다)
+  // 설계: docs/superpowers/specs/2026-12-17-쇼핑커넥트-design.md
+  async shopsearch(job, log) {
+    const account = naverAccount(job.input.account || '');
+    log(`브랜드 커넥트 상품 검색: ${job.input.query} · ${account.name}`);
+    const { channel, items } = await naver.shopSearch(config, account.profile, job.input.query);
+    const list = shop.toCandidates(items);
+    const store = readJson('shopconnect.json', {});
+    store.channels = { ...(store.channels || {}), [account.id]: channel };
+    store.last = { query: job.input.query, account: account.id, at: new Date().toISOString(), items: list };
+    writeJson('shopconnect.json', store);
+    log(`후보 ${list.length}개 (받은 상품 ${items.length}개)`);
+    return { count: list.length };
+  },
+  // 쇼핑 커넥트 글: 고른 상품마다 링크 발급 → 리뷰 모음·상품 사진 → write 작업(임시저장까지). 앞 상품이 실패해도 다음 상품은 진행
+  async shopconnect(job, log) {
+    const account = naverAccount(job.input.account || '');
+    const root = needRoot(rootOf(account));
+    const engine = job.input.engine || config.engine;
+    const picks = job.input.picks;
+    job.result = { made: [], failed: [] }; saveJobs();
+    for (const [i, item] of picks.entries()) {
+      log(`[${i + 1}/${picks.length}] ${item.name}`);
+      const fail = (why, extra = {}) => { job.result.failed.push({ id: item.id, name: item.name, why, ...extra }); saveJobs(); log(`  실패: ${why}`); };
+      let link = item.link;
+      if (link) log(`  이미 발급된 링크: ${link}`);
+      else {
+        // 링크 없이 쓴 글은 수수료가 안 생긴다 → 발급 못 하면 그 상품은 건너뛴다
+        try { link = await naver.shopIssueLink(config, account.profile, item); log(`  링크 발급: ${link}`); } catch (e) { fail(`링크 발급 실패: ${e.message}`); continue; }
+      }
+      const dir = path.join(root, 'tmp', 'contentpilot', `shop-${stamp()}-${i + 1}`);
+      await fs.mkdir(dir, { recursive: true });
+      const raw = await naver.shopReviews(config, account.profile, item.productUrl).catch((e) => { log(`  리뷰를 읽지 못함: ${e.message}`); return {}; });
+      const pack = shop.reviewPack(raw);
+      const empty = shop.packEmpty(pack);
+      const packFile = path.join(dir, 'review-pack.json');
+      if (!empty) await fs.writeFile(packFile, JSON.stringify({ product: { name: item.name, store: item.store, url: item.productUrl }, ...pack }, null, 2));
+      log(empty ? '  리뷰 자료를 받지 못함 — 글 쓰는 AI가 상품 페이지를 직접 봅니다' : `  리뷰 ${pack.reviews.length}개 · 요약 태그 ${pack.tags.length}개 · 평가 ${pack.evaluations.length}개`);
+      // 판매처 상품 사진(네이버 쇼핑 이미지 서버만)
+      const images = [];
+      for (const [n, src] of item.images.entries()) {
+        if (!/^https:\/\/[\w.-]+\.pstatic\.net\//.test(src)) continue;
+        const res = await fetch(src).catch(() => null);
+        const type = res?.ok ? res.headers.get('content-type') || '' : '';
+        if (!/^image\/(jpeg|png|webp|gif)$/.test(type)) continue;
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (buf.length > 15_000_000) continue;
+        const file = path.join(dir, `product-${n + 1}.${type.split('/')[1].replace('jpeg', 'jpg')}`);
+        await fs.writeFile(file, buf);
+        images.push(file);
+      }
+      log(`  상품 사진 ${images.length}장`);
+      const child = startJob('write', { topic: shop.shopTopic(item), category: job.input.category || '', notes: shop.shopNotes({ ...item, link }, { packFile, images, empty }), engine, files: [], draft: true, account: account.id, shopconnect: { id: item.id, link } }, jobTypes.write);
+      await child.wait;
+      const postDir = child.result?.postDir && existsSync(child.result.postDir) ? child.result.postDir : '';
+      const title = postDir ? (await readMeta(postDir))?.title || '' : '';
+      const row = { id: item.id, name: item.name, link, job: child.id, ...(title ? { title } : {}), ...(postDir ? { postDir } : {}), ...(child.error ? { why: child.error } : {}) };
       (child.status === 'done' ? job.result.made : job.result.failed).push(row); saveJobs();
       log(`  ${child.status === 'done' ? `임시저장까지 완료${title ? `: ${title}` : ''}` : postDir ? `글은 썼지만 임시저장 실패: ${child.error}` : `실패: ${child.error}`}`);
     }
@@ -1224,6 +1288,14 @@ const routes = {
     return { ok: true };
   },
   // 글 자동화: 스케줄 목록·오늘 편 수·최근 실행(작업 + 건너뜀). 계정마다 고를 수 있는 분류도 함께 준다
+  // 쇼핑 커넥트: 요일표(config.shopconnect.weekdays, 일~토 7칸)와 마지막 검색 후보
+  'GET /api/shopconnect': async () => ({ weekdays: shop.normalizeWeekdays(config.shopconnect?.weekdays), last: readJson('shopconnect.json', {}).last || null }),
+  'POST /api/shopconnect/weekdays': async (req) => {
+    const weekdays = shop.normalizeWeekdays(JSON.parse(await body(req)).weekdays);
+    config.shopconnect = { ...(config.shopconnect || {}), weekdays };
+    saveConfig();
+    return { weekdays };
+  },
   'GET /api/autoposts': async () => {
     const a = loadAuto(); const date = autopost.dateOf();
     const accounts = [];
@@ -1387,6 +1459,18 @@ const routes = {
       for (const item of input.items) for (const file of item.files) {
         const real = await fs.realpath(file).catch(() => '');
         if (!/\.(jpe?g|png|webp|gif)$/i.test(file) || !real || !uploadRoot || !inside(uploadRoot, real)) throw new Error('붙여넣은 캡처를 찾을 수 없습니다. 다시 붙여넣어 주세요');
+      }
+    }
+    if (type === 'shopsearch' || type === 'shopconnect') {
+      if (jobs.some((j) => ['shopsearch', 'shopconnect'].includes(j.type) && j.status === 'running')) throw new Error('쇼핑 커넥트 작업이 이미 돌고 있습니다. 끝난 뒤에 다시 시작하세요');
+      if (type === 'shopsearch') { input.query = shop.normalizeQuery(input.query); input.account = naverAccount(input.account || '').id; }
+      else {
+        // 고른 상품은 마지막 검색 결과에서만, 발급도 그 검색을 한 계정으로
+        const last = readJson('shopconnect.json', {}).last;
+        if (!last?.items?.length) throw new Error('먼저 상품을 검색해 주세요');
+        input.picks = shop.normalizePicks(input.picks, last.items);
+        input.account = naverAccount(last.account).id;
+        needRoot(rootOf(naverAccount(input.account)));
       }
     }
     if (type === 'write') needRoot(rootOf(naverAccountOrNone(input.account)));
