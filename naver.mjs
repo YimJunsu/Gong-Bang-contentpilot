@@ -107,12 +107,20 @@ export async function login(config, profile) {
 // ---- 핫 키워드: 어드바이저 트렌드 > 주제별 인기유입검색어 (어제 기준) ----
 // 화면이 직접 부르는 /api/v6/trend/category 응답을 받아 쓴다. 이 API는 화면 JS가 서명 헤더를 붙여야 해서
 // 따로 부를 수 없다 → 화면을 열고, 주제를 3개씩 보여 주는 슬라이드를 넘겨 나머지 주제도 불러오게 한다.
+// 화면은 어제 자료를 여는데, 자정부터 네이버 집계가 끝날 때까지는 어제 자료가 비어 있다(2026-12-12 확인) → 자료가 있는 날까지 하루씩 앞으로 넘긴다.
 // rankChange: 0 = 변동 없음, 양수 = 오름, 음수 = 내림, null = 새로 등장
+const HOT_BACK_DAYS = 3;
 export async function hotKeywords(config, profile) {
   return withPage(config, profile, async (page) => {
     const got = new Map();
     let date = '';
+    let noData = false; // 지금 보는 날짜의 주제 목록이 비어 있음
     page.on('response', async (r) => {
+      if (r.url().includes('/api/v6/trend/category-inflow-ranks?')) {
+        const body = await r.json().catch(() => null);
+        if (Array.isArray(body?.data) && !body.data.length) noData = true;
+        return;
+      }
       if (!r.url().includes('/api/v6/trend/category?')) return;
       const body = await r.json().catch(() => null);
       date ||= new URL(r.url()).searchParams.get('date') || '';
@@ -122,6 +130,14 @@ export async function hotKeywords(config, profile) {
     const home = page.url().match(/^(https:\/\/creator-advisor\.naver\.com\/naver_blog\/[^/?#]+)/)?.[1];
     if (!home) throw new Error('어드바이저에 들어가지 못했습니다 — 설정 → 계정 관리에서 기본 네이버 계정에 로그인해 주세요');
     await page.goto(`${home}/trends`, { waitUntil: 'networkidle', timeout: 45_000 }).catch(() => {});
+    const settled = async () => { for (let i = 0; i < 30 && !got.size && !noData; i += 1) await sleep(500); };
+    await settled();
+    for (let back = 0; back < HOT_BACK_DAYS && noData && !got.size; back += 1) {
+      noData = false;
+      await page.getByText('이전 기간 조회').first().click({ timeout: 10_000, force: true });
+      await settled();
+    }
+    if (noData && !got.size) throw new Error(`최근 ${HOT_BACK_DAYS + 1}일치 인기유입검색어가 아직 집계되지 않았습니다 — 나중에 다시 새로고침해 주세요`);
     const swiper = '.u_ni_search_swiper';
     await page.locator(swiper).first().scrollIntoViewIfNeeded({ timeout: 15_000 }).catch(() => {});
     await sleep(1500);

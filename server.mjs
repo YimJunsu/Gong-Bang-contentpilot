@@ -158,8 +158,8 @@ async function newestPostSince(since, root) {
   return best?.full || null;
 }
 
-// 다시 생성할 때 원래 작업하던 글 폴더: 결과 폴더 → 고치던 폴더 → (실패한 작업) 그 작업이 도는 동안 생긴 날짜 폴더가 딱 하나면 그것
-// ponytail: 실패한 작업은 생성 시각으로 추정한다. 같은 시간에 글 작업이 둘 이상 돌아 후보가 여럿이면 못 고르고 새 폴더로 쓴다.
+// 다시 생성할 때 원래 작업하던 글 폴더: 결과 폴더 → 고치던 폴더 → (실패한 작업) 그 작업이 도는 동안 생긴 날짜 폴더
+// 같은 시간에 글 여러 편이 돌아 후보가 여럿이면 이 작업 로그에 가장 많이 나온 폴더를 고른다(동률이거나 안 나오면 새 폴더).
 async function postDirOf(job, root) {
   for (const dir of [job.result?.postDir, job.input.reviseDir]) if (dir && insideRoot(dir) && existsSync(dir)) return dir;
   if (job.type !== 'write' || !rootOk(root)) return '';
@@ -174,7 +174,10 @@ async function postDirOf(job, root) {
     }
   };
   await look(root, 1);
-  return born.length === 1 ? born[0] : '';
+  if (born.length < 2) return born[0] || '';
+  const text = await fs.readFile(path.join(LOGS, `${job.id}.log`), 'utf8').catch(() => '');
+  const [a, b] = born.map((dir) => ({ dir, n: text.split(path.basename(dir)).length - 1 })).sort((x, y) => y.n - x.n);
+  return a.n > b.n ? a.dir : '';
 }
 
 const hasRules = (root) => existsSync(path.join(root, 'AGENTS.md'));
