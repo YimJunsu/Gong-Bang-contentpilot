@@ -3,6 +3,7 @@
   "lanHost": "",
   "blogRoot": "",
   "engine": "codex",
+  "codexEffort": "medium",
   "clipEngine": "claude",
   "headless": true,
   "chromePath": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
@@ -18,7 +19,7 @@
     "elevenModel": "eleven_v3"
   },
   "engines": {
-    "codex": ["codex", "exec", "--ephemeral", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox", "-C", "{cwd}", "-"],
+    "codex": ["codex", "exec", "--ignore-user-config", "--ephemeral", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox", "-C", "{cwd}", "-"],
     "claude": ["claude", "-p", "--no-session-persistence", "--dangerously-skip-permissions"]
   }
 }

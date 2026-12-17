@@ -1149,7 +1149,7 @@ function Settings({ config, sessions, loggingIn, reload }) {
         <div className="field"><span>기본 엔진</span><Engine value={form.engine} onChange={(v) => { setSaved(''); setForm((f) => ({ ...f, engine: v })); }} /><small>글 생성·썰 숏폼·캐릭터 숏폼(그림 만들기는 codex만 됩니다)</small></div>
         <label className="field"><span>codex 생각 깊이</span>
           <select value={form.codexEffort || ''} onChange={set('codexEffort')}>
-            <option value="">codex 설정 그대로</option>
+            <option value="">모델 기본값 — 생각 거의 안 함(글 품질 떨어질 수 있음)</option>
             <option value="xhigh">아주 깊게 — 가장 꼼꼼, 가장 느림</option>
             <option value="high">깊게</option>
             <option value="medium">보통 — 빠름</option>
