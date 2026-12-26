@@ -248,7 +248,7 @@ const parseTime = (v) => {
 const youtubeId = (url) => String(url).match(/(?:youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|embed\/)|youtu\.be\/)([\w-]{11})/)?.[1] || '';
 // reviseDir = 작업 로그의 '다시 생성 → 지금 글 고치기': 처음부터 쓰지 않고 그 폴더의 글을 고친다. feedback = 다시 생성할 때 적은 의견
 // thumbNotes = 글 생성하기의 '썸네일 요청사항'. 비면 주제에 맞게 블로그 썸네일 규칙대로 정한다
-function writePrompt({ root, topic, category, notes, thumbNotes, files = [], refs = [], linkTexts = [], sourceUrl, sourceText, feedback, reviseDir, rewrite, imageMode }) {
+function writePrompt({ root, topic, category, notes, thumbNotes, shopconnect, files = [], refs = [], linkTexts = [], sourceUrl, sourceText, feedback, reviseDir, rewrite, imageMode }) {
   const mode = IMAGE_MODES[imageMode] ? imageMode : files.length ? 'auto' : 'real';
   const candidates = mode === 'generated' ? [] : linkTexts.filter((l) => l.images?.length);
   return [
@@ -261,7 +261,10 @@ function writePrompt({ root, topic, category, notes, thumbNotes, files = [], ref
     `주제: ${topic}`,
     category ? `분류 폴더: ${category}` : '분류: 규칙에 따라 판단 (기존 분류 폴더 중 맞는 곳). 리뷰(직접 경험) 분류는 그 상품·메뉴·장소를 직접 겪은 사진·설명이 있을 때만 쓴다. 사진이 있어도 방법·예절·날씨·일정·가격·소식처럼 정보를 알려 주는 글이면 정보 분류다. 정한 분류와 이유 한 줄을 검증 메모에 남긴다.',
     notes ? `요청사항(그대로 따른다):\n${notes}` : '',
-    String(thumbNotes || '').trim()
+    // 쇼핑 커넥트 글: 블로그 썸네일 규칙(마스코트·굵은 글자 등)을 쓰지 않는다 — 이 문장이 없으면 블로그 규칙으로 돌아가 오덕이 썸네일이 나왔다(2026-12-19 가디건 글)
+    shopconnect?.link
+      ? '썸네일(대표 사진): 요청사항의 썸네일 지시만 따른다(모델 룩북 사진 + 짧은 글귀 하나, 얇은 고딕·작게). 블로그 썸네일 규칙의 마스코트·캐릭터, 굵은 글자, 노란색·외곽선·배지·말풍선·효과선은 이 글에 쓰지 않는다. 다 만든 뒤 썸네일을 열어 마스코트나 굵은 노란 글자가 있으면 다시 만든다.'
+    : String(thumbNotes || '').trim()
       ? `썸네일(대표 사진) 요청(블로그 썸네일 규칙 안에서 그대로 반영한다. 장면·소품·표정·글자를 요청대로 하고, 요청에 없는 부분만 규칙대로 정한다):\n${String(thumbNotes).trim()}`
       : reviseDir && !rewrite ? '' : '썸네일(대표 사진): 따로 요청이 없다. 주제와 본문 핵심에 맞는 장면·글자를 블로그 썸네일 규칙대로 정한다.', // 고쳐 쓰기면 기존 썸네일 유지
     files.length ? `내 사진·영상(내가 직접 찍은 것 — 직접 열어 보고 본문에 실제 사진으로 넣는다. 규칙대로 webp로 바꿔 assets에 둔다):\n${files.map((f) => `- ${f}`).join('\n')}` : '',
@@ -287,6 +290,8 @@ function writePrompt({ root, topic, category, notes, thumbNotes, files = [], ref
 // ---- 영상 결과물: 블로그 작업 폴더(오덕이 등)가 아니라 이 저장소 output\ (git 제외, 2026-12-06 사용자 결정) ----
 // output\쇼츠썰|쇼츠걸그룹|쇼츠웃긴동영상\<날짜>-<제목>, output\빠박이\롱폼|숏폼\<날짜>-<제목>. 블로그 폴더는 글쓰기 전용
 const OUTPUT = path.join(HERE, 'output');
+// 쇼핑 커넥트 착용·사용 모델(실사 기준 사진 + 모델-설정.md). 블로그 폴더가 아니라 이 저장소에 둔다(2026-12-18 사용자 결정)
+const MODEL_DIR = path.join(HERE, 'model', 'g');
 const SHORTS = () => OUTPUT;
 const inShorts = (dir) => { const rel = path.relative(SHORTS(), path.resolve(dir)); return rel && !rel.startsWith('..') && !path.isAbsolute(rel); };
 const ttsOptions = () => ({ ...(config.tts || {}), typecastApiKey: keys.get('typecast'), elevenApiKey: keys.get('elevenlabs'), googleApiKey: keys.get('google'), chromePath: config.chromePath });
@@ -602,6 +607,11 @@ const jobTypes = {
     const engine = job.input.engine || config.engine;
     const picks = job.input.picks;
     job.result = { made: [], failed: [] }; saveJobs();
+    // 함께 보면 좋은 글 후보: 블로그 RSS(발행된 글 최근 50편, 로그인 불필요). 못 읽으면 그 칸 없이 쓴다
+    const blogId = account.blogId || config.blogId || '';
+    const posts = blogId ? await fetch(`https://rss.blog.naver.com/${encodeURIComponent(blogId)}.xml`, { signal: AbortSignal.timeout(15000) })
+      .then((r) => (r.ok ? r.text() : '')).then(shop.parseRss).catch(() => []) : [];
+    log(posts.length ? `함께 보면 좋은 글 후보: 발행 글 ${posts.length}편(블로그 RSS)` : '함께 보면 좋은 글: 블로그 RSS를 읽지 못해 생략');
     for (const [i, item] of picks.entries()) {
       log(`[${i + 1}/${picks.length}] ${item.name}`);
       const fail = (why, extra = {}) => { job.result.failed.push({ id: item.id, name: item.name, why, ...extra }); saveJobs(); log(`  실패: ${why}`); };
@@ -633,7 +643,22 @@ const jobTypes = {
         images.push(file);
       }
       log(`  상품 사진 ${images.length}장`);
-      const child = startJob('write', { topic: shop.shopTopic(item), category: job.input.category || '', notes: shop.shopNotes({ ...item, link }, { packFile, images, empty }), engine, files: [], draft: true, account: account.id, shopconnect: { id: item.id, link } }, jobTypes.write);
+      // 판매처 상세페이지 이미지(다른 색상 컷 등) — 상품 사진과 같은 서버에서만, 장당 15MB까지
+      const details = [];
+      for (const [n, src] of (raw.details || []).entries()) {
+        if (details.length >= 12 || !/^https:\/\/[\w.-]+\.pstatic\.net\//.test(src) || item.images.some((u) => u.split('?')[0] === src)) continue;
+        const res = await fetch(src).catch(() => null);
+        const type = res?.ok ? res.headers.get('content-type') || '' : '';
+        if (!/^image\/(jpeg|png|webp|gif)$/.test(type)) continue;
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (buf.length > 15_000_000) continue;
+        const file = path.join(dir, `detail-${String(n + 1).padStart(2, '0')}.${type.split('/')[1].replace('jpeg', 'jpg')}`);
+        await fs.writeFile(file, buf);
+        details.push(file);
+      }
+      log(`  상세페이지 이미지 ${details.length}장`);
+      if (raw.detailsFrom?.length) await fs.writeFile(path.join(dir, 'detail-from.json'), JSON.stringify(raw.detailsFrom, null, 2)); // 이미지가 페이지 어디서 왔는지
+      const child = startJob('write', { topic: shop.shopTopic(item), category: job.input.category || '', notes: shop.shopNotes({ ...item, link }, { packFile, images, details, empty, label: config.shopconnect?.label || shop.LABEL, modelDir: existsSync(path.join(MODEL_DIR, '모델-설정.md')) ? MODEL_DIR : '', related: shop.relatedCandidates(posts, { ...item, query: job.input.query || '' }) }), engine, files: [], draft: true, account: account.id, shopconnect: shop.metaOf({ ...item, link }) }, jobTypes.write);
       await child.wait;
       const postDir = child.result?.postDir && existsSync(child.result.postDir) ? child.result.postDir : '';
       const title = postDir ? (await readMeta(postDir))?.title || '' : '';
@@ -682,6 +707,15 @@ const jobTypes = {
     log(`게시물 폴더: ${postDir}`);
     if (inPlace && state.drafted[postDir]) { delete state.drafted[postDir]; saveState(); log('글이 바뀌어 임시저장 표시를 지웠습니다 — 다시 임시저장하세요'); }
     job.result = { postDir }; saveJobs(); // 임시저장이 실패해도 쓴 글 폴더는 남긴다
+    // 쇼핑 커넥트 글: 임시저장 때 에디터 '쇼핑커넥트'로 넣을 상품을 meta.json에 남긴다(나중에 다시 임시저장해도 같은 상품)
+    if (job.input.shopconnect?.link) {
+      const metaFile = path.join(postDir, 'meta.json');
+      let meta = null;
+      try { meta = JSON.parse((await fs.readFile(metaFile, 'utf8')).replace(/^﻿/, '')); } catch (e) { log(`meta.json을 읽지 못함: ${e.message}`); }
+      if (!meta) throw new Error('meta.json이 없어 쇼핑 커넥트 상품 정보를 남기지 못했습니다');
+      meta.shopconnect = shop.metaOf(job.input.shopconnect);
+      await fs.writeFile(metaFile, JSON.stringify(meta, null, 2));
+    }
     if (job.input.draft) await draft(postDir, log, job.input.account);
     return { postDir };
   },

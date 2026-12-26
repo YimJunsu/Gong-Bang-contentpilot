@@ -203,6 +203,47 @@
     return JSON.parse(JSON.stringify(filled || created));
   }
 
+  // 쇼핑 커넥트 상품: 툴바 '쇼핑커넥트' → 발급 내역(없으면 검색)에서 상품을 골라 → '추가하기'.
+  // 이렇게 넣은 shoppingConnect 컴포넌트(서명 포함)가 있어야 네이버가 글 위에 대가성 문구를 자동으로 단다(2026-12-18 실측).
+  // productNo = 스마트스토어 상품 번호(목록 항목 링크 …/products/<번호>), name = 상품명. 만든 컴포넌트를 돌려준다
+  async function shopConnect({ productNo = '', name = '', link = '' }) {
+    const editor = getEditor();
+    const beforeIds = new Set((await allComponents(editor)).map((component) => component.id));
+    const norm = (v) => String(v || '').replace(/\s+/g, ' ').trim();
+    const button = document.querySelector('button.se-shopping-connect-toolbar-button');
+    if (!button) throw new Error('SHOP_BUTTON_MISSING');
+    const matches = (li) => {
+      const href = li.querySelector('a[href*="/products/"]')?.getAttribute('href') || '';
+      if (productNo && href.match(/\/products\/(\d+)/)?.[1] === String(productNo)) return true;
+      return Boolean(name) && norm(li.querySelector('.se-shopping-connect-item-name')?.textContent) === norm(name);
+    };
+    const find = () => [...document.querySelectorAll('li.se-shopping-connect-item')].find(matches) || null;
+    button.click();
+    let item = await pollFor(15000, find);
+    if (!item && name) {
+      // 최근 발급 내역에 없으면 상품명으로 검색
+      const input = await pollFor(5000, () => document.querySelector('input.se-popup-search-input'));
+      if (input) {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        input.focus(); setter.call(input, norm(name).slice(0, 100));
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        document.querySelector('.se-popup-search-button')?.click();
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
+        item = await pollFor(15000, find);
+      }
+    }
+    const close = () => document.querySelector('.se-popup-close-button')?.click();
+    if (!item) { close(); throw new Error(`SHOP_ITEM_NOT_FOUND:${name || productNo}`); }
+    (item.querySelector('.se-shopping-connect-item-add-button') || item).click();
+    const confirm = await pollFor(8000, () => [...document.querySelectorAll('button')].find((b) => norm(b.textContent) === '추가하기' && b.offsetParent) || null);
+    if (!confirm) { close(); throw new Error('SHOP_CONFIRM_MISSING'); }
+    confirm.click();
+    const created = await pollFor(20000, async () => (await allComponents(editor)).find((component) => !beforeIds.has(component.id) && componentType(component) === 'shoppingConnect') || null);
+    if (!created) throw new Error('SHOP_NOT_CREATED');
+    if (link && created.shortenAffiliateUrl && created.shortenAffiliateUrl !== link) throw new Error(`SHOP_LINK_MISMATCH:${created.shortenAffiliateUrl}`);
+    return JSON.parse(JSON.stringify(created));
+  }
+
   // 장소 레이어는 지연 로드라 한 번도 연 적이 없으면 $service가 없다.
   async function placePlugin() {
     const editor = getEditor();
@@ -328,6 +369,7 @@
     UPLOAD_IMAGE: uploadImage,
     INSERT_PLACE: insertPlace,
     PASTE_LINK: pasteLink,
+    SHOP_CONNECT: shopConnect,
     APPLY: applyDocument
   };
 

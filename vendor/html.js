@@ -72,7 +72,8 @@
   // 네이버 툴바의 '구분선 추가'가 넣는 기본 구분선 (data-value="default"). line1은 첫 번째 스타일이라 더 굵다.
   // 네이버에서 직접 쓴 글의 구분선은 se-section-align-center다 (발행 글 HTML로 확인, 2026-10-08). 이미지와 같은 align 필드.
   const horizontalLine = () => ({ id: '', layout: 'default', align: 'center', ctype: 'horizontalLine' });
-  const quotation = (paragraphs) => ({ id: '', ctype: 'quotation', layout: 'default', value: paragraphs, source: null });
+  // layout: default(큰 따옴표) / quotation_line(왼쪽 세로선 — 코디 글 소제목처럼). <blockquote class="line">이면 선 인용구
+  const quotation = (paragraphs, layout = 'default') => ({ id: '', ctype: 'quotation', layout, value: paragraphs, source: null });
   const captionOf = (text) => (text ? [{ id: '', ctype: 'paragraph', nodes: [{ id: '', ctype: 'textNode', value: text }] }] : null);
 
   // ---- 인라인 변환 ----
@@ -237,7 +238,7 @@
       if (tag === 'blockquote') {
         flush();
         const inner = [...element.children].filter((child) => child.tagName === 'P');
-        components.push(quotation(inner.length ? inner.flatMap((child) => elementToParagraphs(child, baseStyle)) : elementToParagraphs(element, baseStyle)));
+        components.push(quotation(inner.length ? inner.flatMap((child) => elementToParagraphs(child, baseStyle)) : elementToParagraphs(element, baseStyle), cls.contains('line') ? 'quotation_line' : 'default'));
         return;
       }
       if (tag === 'table') {
@@ -268,7 +269,7 @@
       // class="quote"처럼 태그가 아닌 인용 상자도 인용구 컴포넌트로
       if (cls.contains('quote') && tag !== 'blockquote') {
         flush();
-        components.push(quotation(elementToParagraphs(element, baseStyle)));
+        components.push(quotation(elementToParagraphs(element, baseStyle), cls.contains('line') ? 'quotation_line' : 'default'));
         return;
       }
       if (cls.contains('tags') || cls.contains('hashtags')) {

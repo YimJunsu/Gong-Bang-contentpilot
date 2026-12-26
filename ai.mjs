@@ -13,6 +13,10 @@ import path from 'node:path';
 // 규칙 파일을 깨진 채 읽지 않도록 매번 알려 준다.
 const ENCODING_NOTE = '\n\n(실행 환경: Windows. 파일은 항상 UTF-8로 읽고 쓴다. PowerShell의 Get-Content·Set-Content에는 -Encoding UTF8을 붙인다.)';
 
+// 2026-12-23: codex가 만든 그림을 base64째 명령줄에 넣다가 'os error 206'(명령 너무 김)으로 저장에 실패했다(작업 로그 8개).
+// '가장 최근 폴더'라고 알려 주면 동시에 도는 다른 작업의 그림을 집어 가므로 이번 세션 폴더만 쓰게 한다.
+const IMAGE_NOTE = '\n\n(이미지 생성 도구로 만든 원본 파일은 사용자 폴더의 .codex/generated_images 아래 **이번 세션** 폴더에 있다. 그 파일을 복사해서 쓴다. 이미지 데이터(base64)를 명령줄이나 스크립트에 넣지 않는다. 다른 세션 폴더의 그림은 다른 작업 것이니 쓰지 않는다.)';
+
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh'];
 
 export function runAI(config, engine, prompt, { cwd, log = () => {}, signal, images = [] } = {}) {
@@ -46,7 +50,7 @@ export function runAI(config, engine, prompt, { cwd, log = () => {}, signal, ima
       if (code !== 0) return reject(new Error(`${engine} 종료 코드 ${code}`));
       resolve(last ?? stdout);
     });
-    child.stdin.end(prompt + ENCODING_NOTE, 'utf8');
+    child.stdin.end(prompt + ENCODING_NOTE + (isCodex ? IMAGE_NOTE : ''), 'utf8');
   });
 }
 

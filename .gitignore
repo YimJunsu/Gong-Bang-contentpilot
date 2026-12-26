@@ -17,3 +17,6 @@ _*.mjs
 # 생성물(영상) — 올리지 않는다. 폴더 안내 문서만 남긴다
 output/*
 !output/README.md
+
+# 착용 모델 고르기 후보 사진(앱에서 안 씀)
+model/candidates/

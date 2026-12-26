@@ -237,7 +237,43 @@ export async function shopReviews(config, profile, productUrl) {
       for (let i = 0; i < 10 && !got.pages.length; i += 1) await sleep(800);
     }
     await sleep(1000); // 요약 태그가 리뷰 목록보다 늦게 올 때가 있다
-    return { url: page.url(), title: await page.title(), ...got };
+    // 상세페이지 이미지(다른 색상 컷 등, 2026-12-18 사용자 요청): '상세정보' 탭 → 펼쳐보기 → 끝까지 내리며 판매처 이미지 주소를 모은다.
+    // 리뷰 사진(작성자 사진)은 리뷰 영역 밖만 모으고, 네이버 이미지 서버(pstatic) 주소만 받는다
+    const details = await (async () => {
+      await page.locator('a, button, [role=tab]').filter({ hasText: /^\s*상세정보\s*$/ }).first().click({ timeout: 5000 }).catch(() => {});
+      await sleep(800);
+      await page.locator('button, a').filter({ hasText: /상세정보\s*펼쳐보기/ }).first().click({ timeout: 3000 }).catch(() => {});
+      for (let i = 0; i < 25; i += 1) { await page.mouse.wheel(0, 1400); await sleep(250); }
+      // 추천·함께 본 상품 영역의 다른 옷이 섞이면 AI가 엉뚱한 상품을 그린다(2026-12-25 로엠 숏다운에서 확인)
+      // → 다른 상품 페이지로 가는 링크 안의 이미지는 뺀다
+      const own = (productUrl.match(/\/products\/(\d+)/) || [])[1] || '';
+      return page.evaluate((own) => {
+        const out = [];
+        const where = [];
+        const big = (img) => (img.naturalWidth || img.width) >= 500;
+        // 판매자가 쓴 상세 본문(스마트에디터)이 있으면 그 안만 본다. 추천 상품은 링크가 아닌 요소로 들어 있기도 하다
+        const body = [...document.querySelectorAll('.se-main-container, .se-viewer')].flatMap((el) => [...el.querySelectorAll('img')]);
+        const pool = body.some(big) ? [...new Set(body)] : [...document.querySelectorAll('img')];
+        for (const img of pool) {
+          const to = (img.closest('a[href]')?.href.match(/\/products\/(\d+)/) || [])[1];
+          if (to && to !== own) continue;
+          if (img.closest('[id*=REVIEW], [class*=review], [class*=Review]')) continue;
+          const src = img.currentSrc || img.src || img.getAttribute('data-src') || '';
+          if (!/^https:\/\/[\w.-]+\.pstatic\.net\//.test(src)) continue;
+          if ((img.naturalWidth || img.width) < 500) continue;
+          const clean = src.replace(/\?type=[^&]*$/, '');
+          if (!out.includes(clean)) {
+            out.push(clean);
+            // 다른 상품이 또 섞이면 어느 영역에서 왔는지 보려고 남긴다(server.mjs가 detail-from.json으로 저장)
+            const path = [];
+            for (let el = img.parentElement; el && path.length < 8; el = el.parentElement) path.push(`${el.tagName}${el.id ? `#${el.id}` : ''}.${String(el.className || '').slice(0, 60)}`);
+            where.push({ src: clean, inBody: body.includes(img), href: img.closest('a')?.getAttribute('href') || '', path });
+          }
+        }
+        return { images: out.slice(0, 20), where: where.slice(0, 20) };
+      }, own).catch(() => ({ images: [], where: [] }));
+    })();
+    return { url: page.url(), title: await page.title(), ...got, details: details.images, detailsFrom: details.where };
   });
 }
 
@@ -330,7 +366,7 @@ async function readPost(postDir) {
 }
 
 // 에디터 프레임 안에서 도는 코드. 확장 패널(panel.js insert)과 같은 순서다.
-async function injectInFrame({ html, images, title, center }) {
+async function injectInFrame({ html, images, title, center, shop }) {
   const call = (action, payload, timeout) => new Promise((resolve, reject) => {
     const id = `${Date.now()}-${Math.random()}`;
     const timer = setTimeout(() => { removeEventListener('message', on); reject(new Error(`TIMEOUT:${action}`)); }, timeout);
@@ -387,11 +423,21 @@ async function injectInFrame({ html, images, title, center }) {
   if (article.hasPlaceSlot) {
     try { place = (await call('INSERT_PLACE', { placeId: article.placeId, name: article.placeName }, 60000)).component; } catch (error) { logs.push(`장소 건너뜀: ${error.message}`); }
   }
-  // 링크 카드·동영상: 주소를 붙여넣어 네이버가 만든 컴포넌트로 바꾼다
+  // 링크 카드·동영상: 주소를 붙여넣어 네이버가 만든 컴포넌트로 바꾼다.
+  // 쇼핑 커넥트 글(meta.shopconnect)의 상품 링크 카드 자리에는 툴바 '쇼핑커넥트'로 넣은 상품 컴포넌트를 쓴다(대가성 문구가 자동으로 붙는다)
   const embedded = new Map();
   const createdIds = [];
+  if (shop?.link && !(article.embeds || []).some((e) => e.url === shop.link)) throw new Error('쇼핑 커넥트 상품 카드 자리(링크 카드)가 본문에 없습니다');
   for (const { url, kind } of article.embeds || []) {
     if (embedded.has(url)) continue;
+    if (shop?.link && url === shop.link) {
+      // 실패하면 저장하지 않는다 — 대가성 문구 없이 저장되면 안 된다
+      const component = await call('SHOP_CONNECT', shop, 60000).catch((error) => { throw new Error(`쇼핑 커넥트 상품을 넣지 못했습니다: ${error.message}`); });
+      embedded.set(url, component);
+      if (component.id) createdIds.push(component.id);
+      logs.push(`쇼핑 커넥트 상품: ${component.title || shop.name}`);
+      continue;
+    }
     try {
       const component = await call('PASTE_LINK', { url }, 40000);
       embedded.set(url, component);
@@ -436,7 +482,7 @@ export async function saveDraft(config, account, postDir, log = () => {}) {
     await frame.addScriptTag({ content: driverJs });
     log('에디터 준비됨 · 본문 주입 시작');
     const result = await frame.evaluate(injectInFrame, {
-      html: post.html, images: post.images, title: post.meta.title, center: post.meta.category_code === 'B'
+      html: post.html, images: post.images, title: post.meta.title, center: post.meta.category_code === 'B' || Boolean(post.meta.shopconnect), shop: post.meta.shopconnect || null
     });
     result.logs.forEach((line) => log(line));
     log(`주입 완료 · 컴포넌트 ${result.components}개 · 이미지 ${result.images}${result.embeds !== '0/0' ? ` · 링크·영상 ${result.embeds}` : ''} · ${result.chars}자`);

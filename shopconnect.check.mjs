@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { normalizeWeekdays, todayKeywords, normalizeQuery, toCandidates, sortCandidates, normalizePicks, reviewPack, packEmpty, shopNotes, shopTopic, NOTICE, MAX_PICKS, MAX_KEYWORDS } from './shopconnect.mjs';
+import { normalizeWeekdays, todayKeywords, normalizeQuery, toCandidates, sortCandidates, normalizePicks, reviewPack, packEmpty, shopNotes, shopTopic, parseRss, relatedCandidates, relatedNotes, metaOf, productNo, MAX_PICKS, MAX_KEYWORDS } from './shopconnect.mjs';
 
 // 요일표: 7칸, 문자열·배열 모두, 중복·빈 값 제거, 칸마다 상한
 const wd = normalizeWeekdays(['', '가방, 모자 ,가방', ['  지갑 ', '', '지갑'], undefined, 'x'.repeat(99)]);
@@ -72,7 +72,15 @@ assert.ok(!packEmpty(pack));
 // 글쓰기 지시
 const item = { ...picks[1] };
 const notes = shopNotes(item, { packFile: 'C:/tmp/review-pack.json', images: ['C:/tmp/1.jpg'] });
-assert.ok(notes.includes(NOTICE));
+assert.ok(!notes.includes('수수료를 제공')); // 대가성 문구는 네이버가 자동으로(본문에 쓰지 않음)
+assert.ok(notes.includes('대가성·제휴 문구') && notes.includes('쇼핑 커넥트 상품 카드'));
+assert.ok(notes.includes('부드러울 것 같아요') && notes.includes('제목(필수') && notes.includes('데이트룩 추천') && notes.includes('마스코트'));
+assert.ok(notes.includes('모델 폴더가 없어')); // modelDir 없으면 블로그 규칙으로
+const withModel = shopNotes(item, { images: ['C:/tmp/1.jpg'], modelDir: 'D:/repo/model/g' });
+assert.ok(withModel.includes('D:/repo/model/g') && withModel.includes('모델-설정.md') && withModel.includes('코디 예시'));
+assert.ok(notes.includes('"오늘의 상품"') && notes.includes('가운데 정렬') && notes.includes('재활용 금지') && withModel.includes('장면 고정표'));
+assert.ok(notes.includes('LOOK 1') && notes.includes('<blockquote class="quote line">') && notes.includes('Q&A') && notes.includes('댓글로 취향') && notes.includes('짧은 글귀') && withModel.includes('거울샷'));
+assert.ok(shopNotes(item, { label: '내 라벨' }).includes('"내 라벨"'));
 assert.ok(notes.includes('<div class="oglink" data-url="https://naver.me/abc">'));
 assert.ok(notes.includes('C:/tmp/review-pack.json'));
 assert.ok(notes.includes('C:/tmp/1.jpg'));
@@ -82,6 +90,29 @@ assert.ok(!notes.includes('장면 요청')); // 메모 없으면 줄 없음
 assert.ok(!/소연|오덕|A\/|B\//.test(notes)); // 블로그 비종속
 assert.ok(shopNotes({ ...item, memo: '카페에서' }, { empty: true }).includes('리뷰 자료를 모으지 못했다'));
 assert.ok(shopNotes({ ...item, memo: '카페에서' }, {}).includes('장면 요청: 카페에서'));
+assert.ok(notes.includes('같은 사진은 글 전체에서 한 번만'));
+assert.ok(notes.includes('상품 모양 고정') && notes.includes('no hood') && notes.includes('"shopconnect": {"id":"11"'));
 assert.equal(shopTopic(item), '쇼핑 커넥트 상품 글: 볼캡 A');
 
+// 임시저장 때 쓸 상품 정보(meta.shopconnect)
+assert.equal(productNo('https://smartstore.naver.com/main/products/12650067288?x=1'), '12650067288');
+assert.equal(productNo('https://x'), '');
+assert.deepEqual(metaOf({ ...item, link: 'https://naver.me/abc' }), { id: '11', name: '볼캡 A', link: 'https://naver.me/abc', productNo: '1' });
+
 console.log('shopconnect.check ok');
+
+// 함께 보면 좋은 글: RSS 읽기 → 후보(같은 상품 글 제외) → 지시
+const rss = '<rss><channel><item><category><![CDATA[상품]]></category><title><![CDATA[블루보넷 쁘띠 목도리, 후기 633개]]></title><link><![CDATA[https://blog.naver.com/me/111?fromRss=true]]></link><guid>https://blog.naver.com/me/111</guid><tag><![CDATA[목도리,머플러]]></tag></item>'
+  + '<item><category><![CDATA[이슈]]></category><title><![CDATA[지지율 31%]]></title><guid>https://blog.naver.com/me/222</guid></item>'
+  + '<item><category><![CDATA[상품]]></category><title><![CDATA[캐시미어 니트 &amp; 코트]]></title><guid>https://blog.naver.com/me/333</guid><tag><![CDATA[니트]]></tag></item>'
+  + '<item><title>나쁜 주소</title><guid>https://evil.example/1</guid></item></channel></rss>';
+const posts = parseRss(rss);
+assert.deepEqual(posts.map((p) => p.link), ['https://blog.naver.com/me/111', 'https://blog.naver.com/me/222', 'https://blog.naver.com/me/333']);
+assert.equal(posts[2].title, '캐시미어 니트 & 코트');
+const rel = relatedCandidates(posts, { name: '미니 캐시미어 쁘띠 목도리', store: '블루보넷bluebonnet' });
+assert.deepEqual(rel.map((p) => p.link), ['https://blog.naver.com/me/333', 'https://blog.naver.com/me/222']); // 같은 상품 글 빠짐, 겹치는 낱말 순
+assert.equal(relatedNotes([]), '');
+const rn = shopNotes(item, { related: rel });
+assert.ok(rn.includes('함께 보면 좋은 글') && rn.includes('<div class="oglink" data-url="https://blog.naver.com/me/333">'));
+assert.ok(!shopNotes(item, {}).includes('blog.naver.com/me'));
+console.log('related ok');
