@@ -658,7 +658,7 @@ const jobTypes = {
       }
       log(`  상세페이지 이미지 ${details.length}장`);
       if (raw.detailsFrom?.length) await fs.writeFile(path.join(dir, 'detail-from.json'), JSON.stringify(raw.detailsFrom, null, 2)); // 이미지가 페이지 어디서 왔는지
-      const child = startJob('write', { topic: shop.shopTopic(item), category: job.input.category || '', notes: shop.shopNotes({ ...item, link }, { packFile, images, details, empty, label: config.shopconnect?.label || shop.LABEL, modelDir: existsSync(path.join(MODEL_DIR, '모델-설정.md')) ? MODEL_DIR : '', related: shop.relatedCandidates(posts, { ...item, query: job.input.query || '' }) }), engine, files: [], draft: true, account: account.id, shopconnect: shop.metaOf({ ...item, link }) }, jobTypes.write);
+      const child = startJob('write', { topic: shop.shopTopic(item), category: job.input.category || '', notes: shop.shopNotes({ ...item, link }, { packFile, pack, images, details, empty, label: config.shopconnect?.label || shop.LABEL, modelDir: existsSync(path.join(MODEL_DIR, '모델-설정.md')) ? MODEL_DIR : '', related: shop.relatedCandidates(posts, { ...item, query: job.input.query || '' }) }), engine, files: [], draft: true, account: account.id, shopconnect: shop.metaOf({ ...item, link }) }, jobTypes.write);
       await child.wait;
       const postDir = child.result?.postDir && existsSync(child.result.postDir) ? child.result.postDir : '';
       const title = postDir ? (await readMeta(postDir))?.title || '' : '';

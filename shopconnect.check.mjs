@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { normalizeWeekdays, todayKeywords, normalizeQuery, toCandidates, sortCandidates, normalizePicks, reviewPack, packEmpty, shopNotes, shopTopic, parseRss, relatedCandidates, relatedNotes, metaOf, productNo, MAX_PICKS, MAX_KEYWORDS } from './shopconnect.mjs';
+import { normalizeWeekdays, todayKeywords, normalizeQuery, toCandidates, sortCandidates, normalizePicks, reviewPack, qaMaterial, qaNotes, packEmpty, shopNotes, shopTopic, parseRss, relatedCandidates, relatedNotes, metaOf, productNo, MAX_PICKS, MAX_KEYWORDS } from './shopconnect.mjs';
 
 // 요일표: 7칸, 문자열·배열 모두, 중복·빈 값 제거, 칸마다 상한
 const wd = normalizeWeekdays(['', '가방, 모자 ,가방', ['  지갑 ', '', '지갑'], undefined, 'x'.repeat(99)]);
@@ -67,6 +67,20 @@ assert.deepEqual(pack.reviews, [{ score: 5, option: '색상: 네이비', afterUs
 assert.ok(!JSON.stringify(pack).includes('dhdu'));
 assert.equal(reviewPack({ pages: [{ contents: [{ id: 1, reviewContent: 'a' }, { id: 2, reviewContent: 'b' }] }] }, 1).reviews.length, 1);
 assert.ok(packEmpty(reviewPack()));
+
+// Q&A 근거: 주제별로 후기 문장을 뽑고(별점 낮은 후기부터), 옵션 값도 모은다
+const qa = { reviews: [
+  { score: 5, option: '컬러: 블랙 / 사이즈: M(55~66)', text: '배송 빨라요. 기장이 길어서 무릎 기장으로 바꿨어요!' },
+  { score: 3, option: '컬러: 베이지 / 사이즈: XL(77~88)', text: '가슴이 벌어지니 옷핀으로 고정해야 하네요.' },
+  { score: 5, option: '', text: '예뻐요' }
+] };
+const material = qaMaterial(qa);
+assert.deepEqual(material.topics.map((x) => x.name), ['키·기장', '불편·주의']);
+assert.ok(material.topics[0].quotes[0].includes('무릎 기장') && !material.topics[0].quotes[0].includes('배송'));
+assert.deepEqual(material.options.find((o) => o.name === '사이즈').values, ['XL(77~88)', 'M(55~66)']);
+assert.ok(qaMaterial({ reviews: [5, 1].map((score) => ({ score, option: '', text: '색상이 달라요' })) }).topics[0].quotes[0].startsWith('1점'));
+assert.equal(qaNotes(null), '');
+assert.equal(qaNotes({ reviews: [] }), '');
 assert.ok(!packEmpty(pack));
 
 // 글쓰기 지시
@@ -83,6 +97,8 @@ assert.ok(notes.includes('LOOK 1') && notes.includes('<blockquote class="quote l
 assert.ok(shopNotes(item, { label: '내 라벨' }).includes('"내 라벨"'));
 assert.ok(notes.includes('<div class="oglink" data-url="https://naver.me/abc">'));
 assert.ok(notes.includes('C:/tmp/review-pack.json'));
+assert.ok(shopNotes(item, { packFile: 'x', pack: qa }).includes('옷핀으로 고정'));
+assert.ok(!notes.includes('답 하나 2줄')); // 예전에 '2~3줄'과 어긋나 AI가 짧게 썼다
 assert.ok(notes.includes('C:/tmp/1.jpg'));
 assert.ok(notes.includes('29,250원') && notes.includes('25% 할인'));
 assert.ok(notes.includes('내돈내산'));
