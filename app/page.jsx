@@ -302,7 +302,7 @@ export default function Page() {
     ...Object.fromEntries(['shortform', 'autoshorts', 'character', 'shorts', 'reel', 'clip'].map((id) => [id, <SsulPage key={id} config={state?.config} reload={loadState} startJob={startJob} jobs={jobs} go={go} />])),
     posts: <Posts posts={posts} startJob={startJob} categories={state?.categories || []} naver={naverOf(state?.config)} reload={() => { loadPosts().catch(() => {}); loadState().catch(() => {}); }} />,
     jobs: <Jobs jobs={jobs} reload={loadJobs} />,
-    settings: state && <Settings config={state.config} sessions={state.accounts || {}} loggingIn={state.loggingIn} reload={loadState} />
+    settings: state && <Settings config={state.config} source={state.source} sessions={state.accounts || {}} loggingIn={state.loggingIn} reload={loadState} />
   };
 
   return (
@@ -443,7 +443,7 @@ const REQUEST_EXAMPLE = `예)
 PDF 중 참고 이미지 쓸만한 건 우리 스타일로 새로 생성
 웨이팅 꿀팁도 같이, 정확성·가독성·SEO·GEO 최대화`;
 const THUMB_EXAMPLE = `예)
-오덕이랑 치이카와가 손잡고 노는 장면
+마스코트가 매장 앞에서 줄 서 있는 장면
 2줄 글자: 치이카와마켓 / 웨이팅 2시간`;
 
 const linksOf = (text) => [...new Set(String(text || '').split(/\s+/).filter((s) => /^https?:\/\/\S+$/i.test(s)))];
@@ -984,9 +984,9 @@ function ShortDialog({ short, onClose, startJob }) {
 
 // ---- 계정 관리: 네이버(여러 개) · 인스타그램 · 스레드. 비밀번호는 받지 않는다 ----
 const SERVICE_INFO = {
-  naver: { title: '네이버 블로그', idLabel: '블로그 아이디', idKey: 'blogId', idHint: '비워 두면 로그인한 뒤 세션 확인 때 채워집니다', namePh: '예: 오덕이, 준기자' },
-  instagram: { title: '인스타그램', idLabel: '인스타 아이디', idKey: 'handle', idHint: '@ 없이 적어도 됩니다', namePh: '예: 오덕이 인스타' },
-  threads: { title: '스레드', idLabel: '스레드 아이디', idKey: 'handle', idHint: '보통 인스타 아이디와 같습니다', namePh: '예: 오덕이 스레드' }
+  naver: { title: '네이버 블로그', idLabel: '블로그 아이디', idKey: 'blogId', idHint: '비워 두면 로그인한 뒤 세션 확인 때 채워집니다', namePh: '예: 내 블로그' },
+  instagram: { title: '인스타그램', idLabel: '인스타 아이디', idKey: 'handle', idHint: '@ 없이 적어도 됩니다', namePh: '예: 내 인스타' },
+  threads: { title: '스레드', idLabel: '스레드 아이디', idKey: 'handle', idHint: '보통 인스타 아이디와 같습니다', namePh: '예: 내 스레드' }
 };
 
 function AccountForm({ edit, setEdit, save }) {
@@ -999,7 +999,7 @@ function AccountForm({ edit, setEdit, save }) {
         <label className="field"><span>{info.idLabel}</span><input value={edit.value} onChange={set('value')} /><small>{info.idHint}</small></label>
       </div>
       {edit.service === 'naver' && (
-        <label className="field"><span>작업 폴더 (선택)</span><input value={edit.folder || ''} onChange={set('folder')} placeholder="예: D:\BLOG\JunmoSSI" />
+        <label className="field"><span>작업 폴더 (선택)</span><input value={edit.folder || ''} onChange={set('folder')} placeholder="예: D:\BLOG\내블로그" />
           <small>이 계정의 글을 쓰고 모아 둘 폴더(AGENTS.md가 있는 곳). 비워 두면 아래 '기본 작업 폴더'를 씁니다</small>
         </label>
       )}
@@ -1124,9 +1124,10 @@ function ApiKeys() {
   );
 }
 
-function Settings({ config, sessions, loggingIn, reload }) {
+function Settings({ config, source, sessions, loggingIn, reload }) {
   const [form, setForm] = useState(config);
   const [saved, setSaved] = useState('');
+  const [found, setFound] = useState(null); // 드라이브에서 찾은 블로그 폴더
   const set = (key) => (e) => { setSaved(''); setForm((f) => ({ ...f, [key]: e.target.type === 'checkbox' ? e.target.checked : e.target.value })); };
   const save = async () => {
     const { blogRoot, engine, headless } = form;
@@ -1140,6 +1141,12 @@ function Settings({ config, sessions, loggingIn, reload }) {
       <section className="panel" data-tour="settings-blog">
         <h2 className="panel-title">블로그</h2>
         <label className="field"><span>기본 작업 폴더</span><input value={form.blogRoot || ''} onChange={set('blogRoot')} /><small>AGENTS.md가 있는 폴더. 글은 이 폴더 규칙대로 씁니다. 계정 관리에서 네이버 계정마다 다른 폴더를 줄 수 있고, 안 주면 이 폴더를 씁니다</small></label>
+        <div className="row" style={{ marginBottom: 12 }}>
+          <Action loading track="find-sources" run={async () => setFound(await api('/api/sources'))}>구글 드라이브에서 찾기</Action>
+          {found?.items.map((s) => <button key={s.dir} type="button" className="btn" title={s.dir} onClick={() => { setSaved(''); setForm((f) => ({ ...f, blogRoot: s.dir })); }}>{s.name} 연결</button>)}
+          {found && !found.items.length && <span className="muted">{found.drive ? '드라이브에 연결 파일(gongbang.json)이 든 폴더가 없습니다. 위 칸에 경로를 직접 적어도 됩니다' : '이 PC에서 구글 드라이브를 찾지 못했습니다'}</span>}
+        </div>
+        {source?.error ? <p className="status failed">{source.error}</p> : source?.linked && <p className="muted">지금 연결된 블로그: <b>{source.name || config.blogRoot}</b>{source.modelDir ? ' · 착용 모델 있음' : ''}</p>}
         <label className="check"><input type="checkbox" checked={form.headless !== false} onChange={set('headless')} />브라우저 창을 띄우지 않고 실행</label>
       </section>
       <section className="panel" data-tour="settings-collect">

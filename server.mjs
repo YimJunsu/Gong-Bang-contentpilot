@@ -31,6 +31,7 @@ import * as lf from './longform.mjs';
 import { runLongform } from './longform-run.mjs';
 import * as pps from './ppshorts.mjs';
 import { runPpShort } from './ppshorts-render.mjs';
+import { readSource, findSources, driveBases, setDraftMark, ownFolder, DEFAULT_THUMB } from './source.mjs';
 import { createReadStream } from 'node:fs';
 import { spawn } from 'node:child_process';
 
@@ -38,6 +39,10 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DATA = path.join(HERE, 'data');
 const LOGS = path.join(DATA, 'logs');
 mkdirSync(LOGS, { recursive: true });
+// 임시 파일(첨부·상품 사진·AI 중간 파일)은 블로그 폴더가 아니라 여기에 — 블로그 폴더는 구글 드라이브일 수 있다(2026-12-27)
+const WORK = path.join(DATA, 'work');
+const AI_WORK = path.join(WORK, 'ai');
+mkdirSync(AI_WORK, { recursive: true });
 
 const CONFIG_FILE = path.join(HERE, 'config.json');
 // 맨 앞 BOM(U+FEFF)을 떼고 파싱한다. 메모장·PowerShell로 저장한 파일 앞에 붙는다 (2026-10-16 meta.json 실측)
@@ -150,17 +155,19 @@ function announce(job) {
 }
 
 const POST_RE = /^POST_DIR=(.+)$/m;
-async function newestPostSince(since, root) {
-  let best = null;
+const jobLogText = (job) => fs.readFile(path.join(LOGS, `${job.id}.log`), 'utf8').catch(() => '');
+// AI가 POST_DIR을 안 적었을 때: 이 작업이 도는 동안 생긴 글 폴더 중 작업 기록에 나온 것
+async function newestPostSince(since, root, job) {
+  const born = [];
   for (const { dir } of await scanPosts(root)) {
     const st = await fs.stat(dir).catch(() => null);
-    if (st && st.birthtimeMs >= since && (!best || st.birthtimeMs > best.t)) best = { t: st.birthtimeMs, full: dir };
+    if (st && st.birthtimeMs >= since) born.push(dir);
   }
-  return best?.full || null;
+  return ownFolder(born, await jobLogText(job)) || null;
 }
 
 // 다시 생성할 때 원래 작업하던 글 폴더: 결과 폴더 → 고치던 폴더 → (실패한 작업) 그 작업이 도는 동안 생긴 날짜 폴더
-// 같은 시간에 글 여러 편이 돌아 후보가 여럿이면 이 작업 로그에 가장 많이 나온 폴더를 고른다(동률이거나 안 나오면 새 폴더).
+// 같은 시간에 글 여러 편이 돌아 이 작업 로그에 가장 많이 나온 폴더를 고른다(동률이거나 안 나오면 새 폴더 — 다른 PC에서 동기화된 글을 덮어쓰지 않게).
 async function postDirOf(job, root) {
   for (const dir of [job.result?.postDir, job.input.reviseDir]) if (dir && insideRoot(dir) && existsSync(dir)) return dir;
   if (job.type !== 'write' || !rootOk(root)) return '';
@@ -175,10 +182,7 @@ async function postDirOf(job, root) {
     }
   };
   await look(root, 1);
-  if (born.length < 2) return born[0] || '';
-  const text = await fs.readFile(path.join(LOGS, `${job.id}.log`), 'utf8').catch(() => '');
-  const [a, b] = born.map((dir) => ({ dir, n: text.split(path.basename(dir)).length - 1 })).sort((x, y) => y.n - x.n);
-  return a.n > b.n ? a.dir : '';
+  return born.length ? ownFolder(born, await jobLogText(job)) : '';
 }
 
 const hasRules = (root) => existsSync(path.join(root, 'AGENTS.md'));
@@ -213,7 +217,8 @@ const quote = (text) => `"""\n${text}\n"""`;
 // 내 사진을 주면 auto(내 사진 중심), 안 주면 real(공식 사진·캡처 먼저) — 작업 입력에 imageMode가 따로 있으면 그것
 const IMAGE_MODES = {
   auto: '이미지: 내 사진을 중심으로 규칙대로 만든다. 생성 이미지로는 독자가 믿기 어려운 곳(실제 제품·메뉴·장소·공식 화면)은 아래 "실제 이미지 규칙"에 맞는 실제 이미지를 쓸 수 있다.',
-  real: '이미지: 내 사진이 없으니 실제 이미지 우선. 썸네일은 규칙대로 오덕이가 나오는 생성 이미지로 만들고(공식 이미지는 장면을 맞추는 참고로만), 본문 이미지는 공식 배포 이미지 → 공식 화면·공식 영상 장면 캡처 순으로 먼저 찾는다. 웹 검색으로 공식 홈페이지·공식몰·뉴스룸·공식 유튜브를 직접 찾아도 된다. 맞는 것이 없을 때만 생성한다.',
+  // {썸네일}은 블로그 폴더 gongbang.json의 thumbnailNote, 없으면 DEFAULT_THUMB
+  real: '이미지: 내 사진이 없으니 실제 이미지 우선. {썸네일}(공식 이미지는 장면을 맞추는 참고로만), 본문 이미지는 공식 배포 이미지 → 공식 화면·공식 영상 장면 캡처 순으로 먼저 찾는다. 웹 검색으로 공식 홈페이지·공식몰·뉴스룸·공식 유튜브를 직접 찾아도 된다. 맞는 것이 없을 때만 생성한다.',
   generated: '이미지: 외부 이미지를 쓰지 않는다. 내 사진과 생성 이미지만 쓴다.'
 };
 const IMAGE_RULES = [
@@ -272,13 +277,14 @@ function writePrompt({ root, topic, category, notes, thumbNotes, shopconnect, fi
     ...linkTexts.map((l) => `참고 링크 ${l.url} — 공식 정보로 우선한다. 요청사항이 이 페이지의 이미지를 쓰라고 하면 이미지를 내려받아 assets에 넣고 출처는 검증 메모에 남긴다. 페이지 텍스트:\n${l.text ? quote(l.text) : '(서버가 읽지 못함 — 가능하면 직접 열어 확인한다)'}`),
     sourceText ? `참고 화면(네이버 숏텐츠 요약, ${sourceUrl}) 텍스트 — 주제의 맥락 파악용이다. 문장을 베끼지 말고, 사실은 원문·공식 자료로 다시 확인한다:\n"""\n${sourceText}\n"""` : '',
     '',
-    IMAGE_MODES[mode],
+    IMAGE_MODES[mode].replace('{썸네일}', () => readSource(root).thumbnailNote || DEFAULT_THUMB),
     mode === 'generated' ? '' : IMAGE_RULES,
     mode !== 'generated' && config.videoCapture ? captureHelp(reviseDir || '<게시물 폴더>') : '',
     EMBED_HELP,
     candidates.length ? `참고 링크에서 찾은 이미지 후보(실제 이미지 규칙에 맞는 것만, 글과 장면이 맞을 때만 쓴다. 맞는 게 없으면 안 써도 된다):\n${candidates.map((l) => `[${l.url}]\n${l.images.map((im) => `- ${im.src} (${im.note})`).join('\n')}`).join('\n')}` : '',
     '',
     '- 비대화형 백그라운드 실행이다. 질문하지 말고 스스로 판단해 끝까지 진행한다.',
+    `- 중간 작업 파일(내려받은 원본·미리보기·스크립트)은 블로그 폴더의 tmp가 아니라 ${AI_WORK} 아래 이 글 전용 폴더에 둔다. 블로그 폴더에는 완성된 글 파일만 남긴다.`,
     reviseDir ? `- 폴더를 새로 만들지 않는다. POST_DIR은 ${reviseDir} 그대로다.` : '- 중복 주제가 있으면 새 관점으로 별도 작성한다.',
     '- 이미지 생성이 가능하면 규칙대로 생성한다. 불가능하면 이미지-재생성-프롬프트.txt를 남긴다.',
     '- 썸네일 등 이미지 속 글자는 이미지 생성으로 장면과 함께 만든다. 코드(PIL 등)로 글자를 얹지 않는다. 글자가 틀리면 다시 생성한다.',
@@ -290,8 +296,14 @@ function writePrompt({ root, topic, category, notes, thumbNotes, shopconnect, fi
 // ---- 영상 결과물: 블로그 작업 폴더(오덕이 등)가 아니라 이 저장소 output\ (git 제외, 2026-12-06 사용자 결정) ----
 // output\쇼츠썰|쇼츠걸그룹|쇼츠웃긴동영상\<날짜>-<제목>, output\빠박이\롱폼|숏폼\<날짜>-<제목>. 블로그 폴더는 글쓰기 전용
 const OUTPUT = path.join(HERE, 'output');
-// 쇼핑 커넥트 착용·사용 모델(실사 기준 사진 + 모델-설정.md). 블로그 폴더가 아니라 이 저장소에 둔다(2026-12-18 사용자 결정)
-const MODEL_DIR = path.join(HERE, 'model', 'g');
+// 쇼핑 커넥트 착용·사용 모델(실사 기준 사진 + 모델-설정.md)은 블로그 폴더 것을 쓴다(gongbang.json의 model, 2026-12-27 사용자 결정).
+// 연결 파일이 아직 없는 예전 폴더는 저장소 model/g를 쓴다 — 드라이브로 옮긴 뒤 model/g와 함께 지울 것
+const OLD_MODEL = path.join(HERE, 'model', 'g');
+function modelDirOf(root) {
+  const source = readSource(root);
+  if (source.error) throw new Error(source.error);
+  return source.modelDir || (!source.linked && existsSync(path.join(OLD_MODEL, '모델-설정.md')) ? OLD_MODEL : '');
+}
 const SHORTS = () => OUTPUT;
 const inShorts = (dir) => { const rel = path.relative(SHORTS(), path.resolve(dir)); return rel && !rel.startsWith('..') && !path.isAbsolute(rel); };
 const ttsOptions = () => ({ ...(config.tts || {}), typecastApiKey: keys.get('typecast'), elevenApiKey: keys.get('elevenlabs'), googleApiKey: keys.get('google'), chromePath: config.chromePath });
@@ -603,7 +615,7 @@ const jobTypes = {
   // 쇼핑 커넥트 글: 고른 상품마다 링크 발급 → 리뷰 모음·상품 사진 → write 작업(임시저장까지). 앞 상품이 실패해도 다음 상품은 진행
   async shopconnect(job, log) {
     const account = naverAccount(job.input.account || '');
-    const root = needRoot(rootOf(account));
+    const modelDir = modelDirOf(needRoot(rootOf(account))); // 연결 파일이 잘못됐으면 링크를 발급하기 전에 멈춘다
     const engine = job.input.engine || config.engine;
     const picks = job.input.picks;
     job.result = { made: [], failed: [] }; saveJobs();
@@ -621,7 +633,7 @@ const jobTypes = {
         // 링크 없이 쓴 글은 수수료가 안 생긴다 → 발급 못 하면 그 상품은 건너뛴다
         try { link = await naver.shopIssueLink(config, account.profile, item); log(`  링크 발급: ${link}`); } catch (e) { fail(`링크 발급 실패: ${e.message}`); continue; }
       }
-      const dir = path.join(root, 'tmp', 'contentpilot', `shop-${stamp()}-${i + 1}`);
+      const dir = path.join(WORK, `shop-${stamp()}-${i + 1}`);
       await fs.mkdir(dir, { recursive: true });
       const raw = await naver.shopReviews(config, account.profile, item.productUrl).catch((e) => { log(`  리뷰를 읽지 못함: ${e.message}`); return {}; });
       const pack = shop.reviewPack(raw);
@@ -658,7 +670,7 @@ const jobTypes = {
       }
       log(`  상세페이지 이미지 ${details.length}장`);
       if (raw.detailsFrom?.length) await fs.writeFile(path.join(dir, 'detail-from.json'), JSON.stringify(raw.detailsFrom, null, 2)); // 이미지가 페이지 어디서 왔는지
-      const child = startJob('write', { topic: shop.shopTopic(item), category: job.input.category || '', notes: shop.shopNotes({ ...item, link }, { packFile, pack, images, details, empty, label: config.shopconnect?.label || shop.LABEL, modelDir: existsSync(path.join(MODEL_DIR, '모델-설정.md')) ? MODEL_DIR : '', related: shop.relatedCandidates(posts, { ...item, query: job.input.query || '' }) }), engine, files: [], draft: true, account: account.id, shopconnect: shop.metaOf({ ...item, link }) }, jobTypes.write);
+      const child = startJob('write', { topic: shop.shopTopic(item), category: job.input.category || '', notes: shop.shopNotes({ ...item, link }, { packFile, pack, images, details, empty, label: config.shopconnect?.label || shop.LABEL, modelDir, related: shop.relatedCandidates(posts, { ...item, query: job.input.query || '' }) }), engine, files: [], draft: true, account: account.id, shopconnect: shop.metaOf({ ...item, link }) }, jobTypes.write);
       await child.wait;
       const postDir = child.result?.postDir && existsSync(child.result.postDir) ? child.result.postDir : '';
       const title = postDir ? (await readMeta(postDir))?.title || '' : '';
@@ -702,10 +714,14 @@ const jobTypes = {
     // 상품 정보를 못 읽었을 때처럼 AI가 글을 만들지 않고 이유만 돌려준 경우(FAIL: …) — 엉뚱한 새 폴더를 글로 착각하지 않게 바로 실패로 한다
     const refusal = !POST_RE.test(output) && output.match(/^FAIL:\s*(.+)$/m);
     if (refusal) throw new Error(refusal[1].trim());
-    const postDir = output.match(POST_RE)?.[1]?.trim().replace(/^`|`$/g, '') || (inPlace ? job.input.reviseDir : await newestPostSince(since, root));
+    const postDir = output.match(POST_RE)?.[1]?.trim().replace(/^`|`$/g, '') || (inPlace ? job.input.reviseDir : await newestPostSince(since, root, job));
     if (!postDir || !existsSync(postDir)) throw new Error('게시물 폴더를 찾지 못했습니다');
     log(`게시물 폴더: ${postDir}`);
-    if (inPlace && state.drafted[postDir]) { delete state.drafted[postDir]; saveState(); log('글이 바뀌어 임시저장 표시를 지웠습니다 — 다시 임시저장하세요'); }
+    if (inPlace) {
+      // AI가 meta.json을 새로 쓰며 표시를 지웠을 수도 있어 둘 다 확인해 지운다
+      const had = state.drafted[postDir] || (await readMeta(postDir))?.draft;
+      if (had) { await clearDraftMark(postDir); log('글이 바뀌어 임시저장 표시를 지웠습니다 — 다시 임시저장하세요'); }
+    }
     job.result = { postDir }; saveJobs(); // 임시저장이 실패해도 쓴 글 폴더는 남긴다
     // 쇼핑 커넥트 글: 임시저장 때 에디터 '쇼핑커넥트'로 넣을 상품을 meta.json에 남긴다(나중에 다시 임시저장해도 같은 상품)
     if (job.input.shopconnect?.link) {
@@ -867,8 +883,15 @@ async function draft(postDir, log, accountId) {
   const account = naverAccount(accountId);
   log(`임시저장 시작 · ${account.name}${account.blogId ? ` (${account.blogId})` : ''}`);
   const result = await naver.saveDraft(config, account, postDir, log);
-  state.drafted[postDir] = { at: new Date().toISOString(), account: account.name, ...result, logs: undefined };
+  const at = new Date().toISOString();
+  // 표시는 글 폴더에 남긴다(다른 PC에서도 보이게). 못 쓰면 이 PC에라도 남긴다
+  try { await setDraftMark(postDir, { at, account: account.name }); delete state.drafted[postDir]; }
+  catch (e) { log(`  글 폴더에 임시저장 표시를 남기지 못해 이 PC에만 남깁니다: ${e.message}`); state.drafted[postDir] = { at, account: account.name, ...result, logs: undefined }; }
   saveState();
+}
+async function clearDraftMark(postDir) {
+  await setDraftMark(postDir, null).catch(() => {}); // meta.json이 없으면 지울 표시도 없다
+  delete state.drafted[postDir]; saveState();
 }
 
 // ---- 글 목록 ----
@@ -918,7 +941,7 @@ async function listPosts(root = curRoot()) {
       path: dir, cat, name, title: meta.title || name, keyword: meta.main_keyword || '', catName: meta.category_name || '',
       created: meta.created_at || (datePrefix ? `${datePrefix[1]}-${datePrefix[2]}-${datePrefix[3]}` : stat?.birthtime.toISOString().slice(0, 10)),
       tags: (meta.tags || []).length, images: (meta.images || []).length, thumb,
-      drafted: state.drafted[dir]?.at || null
+      drafted: meta.draft?.at || state.drafted[dir]?.at || null
     });
   }
   return posts.sort((a, b) => String(b.created).localeCompare(String(a.created)) || b.name.localeCompare(a.name));
@@ -968,9 +991,11 @@ const routes = {
     const root = curRoot();
     return {
       config, session: defaultSession(), accounts: state.accounts, loggingIn: loginFor, discover: readJson('discover.json', null), today: today(),
-      rootOk: rootOk(root), root, hasRules: rootOk(root) && hasRules(root), categories: rootOk(root) ? categoriesOf(await listPosts(root)) : []
+      rootOk: rootOk(root), root, hasRules: rootOk(root) && hasRules(root), categories: rootOk(root) ? categoriesOf(await listPosts(root)) : [], source: readSource(root)
     };
   },
+  // 구글 드라이브에서 gongbang.json이 든 블로그 폴더 찾기(설정 화면)
+  'GET /api/sources': async () => { const bases = driveBases(); return { drive: bases.length > 0, items: await findSources(bases) }; },
   // 네이버 계정 세션 확인 / 로그인 창. id가 없으면 기본 계정
   'POST /api/session': async (req) => checkSession(naverAccount((await jsonBody(req)).id)),
   'POST /api/login': async (req) => {
@@ -1254,18 +1279,17 @@ const routes = {
     res.setHeader('Cache-Control', 'no-cache');
     send(res, 200, await fs.readFile(file), 'image/png');
   },
-  // 주인공 등록·수정: 이름·성격(대본용)·외형(영어, 그림용) + 기준 그림 한 장(캐릭터 시트). 그림은 올린 파일(tmp\contentpilot 안)만 받는다
+  // 주인공 등록·수정: 이름·성격(대본용)·외형(영어, 그림용) + 기준 그림 한 장(캐릭터 시트). 그림은 올린 파일(data\work 안)만 받는다
   'POST /api/longform/hero': async (req) => {
     const { name, persona = '', look = '', refPath = '' } = await jsonBody(req);
     const cleanName = String(name || '').trim();
     if (!cleanName || cleanName.length > 20) throw new Error('주인공 이름은 1~20자로 적어 주세요');
     if (String(persona).length > 200 || String(look).length > 600) throw new Error('성격은 200자, 외형(영어)은 600자까지입니다');
     if (!String(look).trim()) throw new Error('외형을 영어로 적어 주세요(그림을 그릴 때 매번 이 설명을 씁니다)');
-    const root = needRoot();
     const dir = heroDir();
     await fs.mkdir(dir, { recursive: true });
     if (refPath) {
-      const uploadRoot = await fs.realpath(path.join(root, 'tmp', 'contentpilot')).catch(() => '');
+      const uploadRoot = await fs.realpath(WORK).catch(() => '');
       const real = await fs.realpath(refPath).catch(() => '');
       if (!/\.(jpe?g|png|webp)$/i.test(refPath) || !real || !uploadRoot || !inside(uploadRoot, real)) throw new Error('올린 기준 그림을 찾을 수 없습니다. 다시 올려 주세요');
       await (await import('sharp')).default(real).png().toFile(path.join(dir, 'ref.png'));
@@ -1487,9 +1511,9 @@ const routes = {
     if (type === 'products') {
       if (jobs.some((j) => j.type === 'products' && j.status === 'running')) throw new Error('오늘의 상품이 이미 돌고 있습니다. 끝난 뒤에 다시 시작하세요');
       input.items = products.normalizeItems(input.items);
-      const root = needRoot(rootOf(naverAccountOrNone(input.account)));
-      // 캡처는 붙여넣기로 올린 파일(작업 폴더 tmp\contentpilot 안의 이미지)만 — AI가 읽는 경로라 그 밖은 막는다
-      const uploadRoot = await fs.realpath(path.join(root, 'tmp', 'contentpilot')).catch(() => '');
+      needRoot(rootOf(naverAccountOrNone(input.account)));
+      // 캡처는 붙여넣기로 올린 파일(data\work 안의 이미지)만 — AI가 읽는 경로라 그 밖은 막는다
+      const uploadRoot = await fs.realpath(WORK).catch(() => '');
       for (const item of input.items) for (const file of item.files) {
         const real = await fs.realpath(file).catch(() => '');
         if (!/\.(jpe?g|png|webp|gif)$/i.test(file) || !real || !uploadRoot || !inside(uploadRoot, real)) throw new Error('붙여넣은 캡처를 찾을 수 없습니다. 다시 붙여넣어 주세요');
@@ -1512,11 +1536,12 @@ const routes = {
     if (type === 'visit' && jobs.some((j) => j.type === 'visit' && j.status === 'running')) throw new Error('답방 준비가 이미 진행 중입니다');
     return startJob(type, input, jobTypes[type]);
   },
-  // 첨부: 파일 하나를 원본 바이트로 받는다. 저장 위치는 블로그 루트 tmp (AI가 읽을 수 있는 곳)
+  // 첨부: 파일 하나를 원본 바이트로 받는다. 저장 위치는 이 PC의 data\work (블로그 폴더가 드라이브여도 첨부가 올라가지 않게)
   'POST /api/upload': async (req, res, url) => {
-    const root = needRoot(rootOf(naverAccountOrNone(url.searchParams.get('account'))));
     const name = path.basename(url.searchParams.get('name') || 'file').replace(/[\\/:*?"<>|]/g, '_');
-    const dir = path.join(root, 'tmp', 'contentpilot', url.searchParams.get('batch') || stamp());
+    const batch = url.searchParams.get('batch') || stamp();
+    if (!/^[\w-]+$/.test(batch)) throw new Error('잘못된 묶음 이름입니다');
+    const dir = path.join(WORK, batch);
     await fs.mkdir(dir, { recursive: true });
     const file = path.join(dir, name);
     await fs.writeFile(file, await body(req));
