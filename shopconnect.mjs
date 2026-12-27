@@ -158,7 +158,7 @@ export const productNo = (url) => String(url || '').match(/\/products\/(\d+)/)?.
 export const metaOf = (item) => ({ id: String(item.id || ''), name: clean(item.name, 120), link: item.link || '', productNo: item.productNo || productNo(item.productUrl) });
 
 // write 작업의 요청사항. 블로그 분류·경로·모델 이름을 가정하지 않는다.
-// 착용·사용 모델은 이 저장소 model 폴더(modelDir, 안의 모델-설정.md)를 따른다(2026-12-18 사용자 결정: 실사 모델 착용샷 필수, 마스코트 없음)
+// 착용·사용 모델은 블로그 폴더의 모델 폴더(modelDir = gongbang.json의 model, 안의 모델-설정.md)를 따른다(2026-12-18 사용자 결정: 실사 모델 착용샷 필수, 마스코트 없음)
 // 대가성 문구는 넣지 않는다 — 임시저장 때 에디터 '쇼핑커넥트'로 넣은 상품 카드를 보고 네이버가 글 위에 자동으로 단다
 export const LABEL = '오늘의 상품'; // 썸네일 위 라벨 기본값(설정 config.shopconnect.label로 바꿀 수 있다, 2026-12-18 사용자 결정)
 export function shopNotes(item, { packFile = '', images = [], details = [], empty = false, modelDir = '', label = LABEL, related = [], pack = null } = {}) {

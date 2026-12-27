@@ -297,12 +297,11 @@ function writePrompt({ root, topic, category, notes, thumbNotes, shopconnect, fi
 // output\쇼츠썰|쇼츠걸그룹|쇼츠웃긴동영상\<날짜>-<제목>, output\빠박이\롱폼|숏폼\<날짜>-<제목>. 블로그 폴더는 글쓰기 전용
 const OUTPUT = path.join(HERE, 'output');
 // 쇼핑 커넥트 착용·사용 모델(실사 기준 사진 + 모델-설정.md)은 블로그 폴더 것을 쓴다(gongbang.json의 model, 2026-12-27 사용자 결정).
-// 연결 파일이 아직 없는 예전 폴더는 저장소 model/g를 쓴다 — 드라이브로 옮긴 뒤 model/g와 함께 지울 것
-const OLD_MODEL = path.join(HERE, 'model', 'g');
+// 없으면 블로그 규칙의 착용 모델 기준을 따른다
 function modelDirOf(root) {
   const source = readSource(root);
   if (source.error) throw new Error(source.error);
-  return source.modelDir || (!source.linked && existsSync(path.join(OLD_MODEL, '모델-설정.md')) ? OLD_MODEL : '');
+  return source.modelDir;
 }
 const SHORTS = () => OUTPUT;
 const inShorts = (dir) => { const rel = path.relative(SHORTS(), path.resolve(dir)); return rel && !rel.startsWith('..') && !path.isAbsolute(rel); };

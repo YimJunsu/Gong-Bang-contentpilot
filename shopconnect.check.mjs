@@ -90,8 +90,8 @@ assert.ok(!notes.includes('수수료를 제공')); // 대가성 문구는 네이
 assert.ok(notes.includes('대가성·제휴 문구') && notes.includes('쇼핑 커넥트 상품 카드'));
 assert.ok(notes.includes('부드러울 것 같아요') && notes.includes('제목(필수') && notes.includes('데이트룩 추천') && notes.includes('마스코트'));
 assert.ok(notes.includes('모델 폴더가 없어')); // modelDir 없으면 블로그 규칙으로
-const withModel = shopNotes(item, { images: ['C:/tmp/1.jpg'], modelDir: 'D:/repo/model/g' });
-assert.ok(withModel.includes('D:/repo/model/g') && withModel.includes('모델-설정.md') && withModel.includes('코디 예시'));
+const withModel = shopNotes(item, { images: ['C:/tmp/1.jpg'], modelDir: 'D:/blog/model/me' });
+assert.ok(withModel.includes('D:/blog/model/me') && withModel.includes('모델-설정.md') && withModel.includes('코디 예시'));
 assert.ok(notes.includes('"오늘의 상품"') && notes.includes('가운데 정렬') && notes.includes('재활용 금지') && withModel.includes('장면 고정표'));
 assert.ok(notes.includes('LOOK 1') && notes.includes('<blockquote class="quote line">') && notes.includes('Q&A') && notes.includes('댓글로 취향') && notes.includes('짧은 글귀') && withModel.includes('거울샷'));
 assert.ok(shopNotes(item, { label: '내 라벨' }).includes('"내 라벨"'));
