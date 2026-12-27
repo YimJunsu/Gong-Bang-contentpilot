@@ -22,8 +22,6 @@ const SFX = path.join(HERE, 'data', 'sfx');
 const W = 1080, H = 1920, FPS = 30;
 const IMAGE = /\.(jpe?g|png|webp|gif|bmp)$/i;
 const VIDEO = /\.(mp4|mov|webm|mkv|m4v)$/i;
-const CAP_Y = 1700;               // 자막 중심 y
-const BOX = { y: 600, w: W - 40, h: 960 };
 
 export const FONT_CHOICES = {
   blackhan: { file: 'BlackHanSans-Regular.ttf', name: '검은고딕' },
