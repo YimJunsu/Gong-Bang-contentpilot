@@ -113,21 +113,23 @@ export function pickPrompt({ cands, titles, avoid, cats, count, hasRules }) {
   return [
     '아래 후보는 지금 네이버에서 뜨는 핫 키워드와 숏텐츠다. 이 블로그에 지금 올리면 좋은 글 주제를 순서대로 골라라.',
     hasRules ? '이 폴더의 AGENTS.md가 있으면 블로그 성격과 분류 기준을 참고하라.' : '',
+    hasRules ? '규칙에 "주제 기준"이 있으면 아래 기준보다 먼저 따른다. 기준에 맞는 후보가 모자라면 picks를 적게 내도 된다.' : '',
     '고르는 기준: 검색하는 사람이 많고 정보를 줄 수 있는 주제, 공식 자료(공식몰·뉴스룸·공식 영상·보도)를 찾을 수 있는 주제.',
     '빼는 기준: 사생활·루머·열애·사건사고·정치·논란 인물 주제, 공식 자료가 없을 것 같은 주제, 아래 "이미 쓴 글"·"최근에 고른 주제"와 겹치는 주제.',
     '파일은 만들거나 수정하지 말고, 결과를 JSON 하나로만 출력하라:',
     `{"picks":[{"ref":"H3","topic":"글 주제 한 줄","category":"${cats.length ? cats.map((c) => c.id).join('|') : ''}","why":"고른 이유 한 줄"}]}`,
     cats.length ? `category는 다음 분류 중 하나만: ${cats.map((c) => `${c.id}(${c.name})`).join(', ')}` : 'category는 빈 문자열로 둔다.',
     `picks는 좋은 순서로 ${extra}개. ref는 아래 후보의 번호 그대로. 후보에 없는 주제나 숫자를 지어내지 마라.`,
-    '', '=== 이미 쓴 글 (최근 80편) ===', ...titles.slice(0, 80).map((t) => `- ${t}`),
+    '', '=== 이미 쓴 글 (최근 300편) ===', ...titles.slice(0, 300).map((t) => `- ${t}`),
     '', '=== 최근에 고른 주제 ===', ...(avoid.length ? avoid.slice(0, 40).map((t) => `- ${t}`) : ['(없음)']),
     '', '=== 후보 ===', ...cands.map((c) => `${c.ref}. ${c.label}`)
   ].join('\n');
 }
 
 // AI가 준 JSON을 믿지 않고 걸러낸다. 후보 번호가 맞고, 허용 분류 안이고, 이미 쓴 글·최근 주제·이미 쓴 후보와 겹치지 않는 것만 limit개
+// past: 폴더를 지운 예전 글 제목. 계속 쌓이므로 낱말 하나만 겹친 것은 막지 않는다('후쿠오카' 글 하나 때문에 후쿠오카 주제가 전부 막히지 않게)
 // allowed: 스케줄이 정한 분류(비면 제한 없음) / known: 이 블로그에 있는 분류 id
-export function normalizePicks(raw, { cands, allowed = [], known = [], titles = [], avoid = [], used = {}, limit = 1 }) {
+export function normalizePicks(raw, { cands, allowed = [], known = [], titles = [], past = [], avoid = [], used = {}, limit = 1 }) {
   const byRef = new Map(cands.map((c) => [c.ref, c]));
   const asPosts = (list) => list.map((title) => ({ title, path: '' }));
   const picks = [];
@@ -140,6 +142,7 @@ export function normalizePicks(raw, { cands, allowed = [], known = [], titles = 
     if (allowed.length) { if (allowed.length === 1) category = allowed[0]; else if (!allowed.includes(category)) continue; }
     else if (!known.includes(category)) category = '';
     if (similarPost(topic, asPosts(titles)) || similarPost(topic, asPosts(avoid)) || similarPost(topic, asPosts(picks.map((x) => x.topic)))) continue;
+    if (past.some((title) => similarPost(topic, asPosts([title]))?.shared >= 2)) continue;
     picks.push({ ...cand, topic, category, why: String(p.why || '').slice(0, 200) });
     if (picks.length >= limit) break;
   }

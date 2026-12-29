@@ -227,7 +227,8 @@ export function parseRss(xml) {
   for (const [, s] of String(xml || '').matchAll(/<item>([\s\S]*?)<\/item>/g)) {
     const link = (cdata(s, 'guid') || cdata(s, 'link')).split('?')[0];
     if (!/^https:\/\/blog\.naver\.com\/[\w-]+\/\d+$/.test(link)) continue;
-    out.push({ title: clean(cdata(s, 'title'), 120), link, category: clean(cdata(s, 'category'), 40), tags: cdata(s, 'tag').split(',').map((t) => t.trim()).filter(Boolean).slice(0, 15) });
+    const at = Date.parse(cdata(s, 'pubDate'));
+    out.push({ title: clean(cdata(s, 'title'), 120), link, date: at ? new Date(at + 9 * 3600_000).toISOString().slice(0, 10) : '', category: clean(cdata(s, 'category'), 40), tags: cdata(s, 'tag').split(',').map((t) => t.trim()).filter(Boolean).slice(0, 15) });
   }
   return out;
 }

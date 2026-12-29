@@ -32,6 +32,7 @@ import { runLongform } from './longform-run.mjs';
 import * as pps from './ppshorts.mjs';
 import { runPpShort } from './ppshorts-render.mjs';
 import { readSource, findSources, driveBases, setDraftMark, ownFolder, DEFAULT_THUMB } from './source.mjs';
+import { readHistory, mergeHistory, writeHistory, similarPosts, historyNotes } from './history.mjs';
 import { createReadStream } from 'node:fs';
 import { spawn } from 'node:child_process';
 
@@ -253,7 +254,7 @@ const parseTime = (v) => {
 const youtubeId = (url) => String(url).match(/(?:youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|embed\/)|youtu\.be\/)([\w-]{11})/)?.[1] || '';
 // reviseDir = 작업 로그의 '다시 생성 → 지금 글 고치기': 처음부터 쓰지 않고 그 폴더의 글을 고친다. feedback = 다시 생성할 때 적은 의견
 // thumbNotes = 글 생성하기의 '썸네일 요청사항'. 비면 주제에 맞게 블로그 썸네일 규칙대로 정한다
-function writePrompt({ root, topic, category, notes, thumbNotes, shopconnect, files = [], refs = [], linkTexts = [], sourceUrl, sourceText, feedback, reviseDir, rewrite, imageMode }) {
+function writePrompt({ root, topic, category, notes, thumbNotes, shopconnect, files = [], refs = [], linkTexts = [], sourceUrl, sourceText, feedback, reviseDir, rewrite, imageMode, written = '' }) {
   const mode = IMAGE_MODES[imageMode] ? imageMode : files.length ? 'auto' : 'real';
   const candidates = mode === 'generated' ? [] : linkTexts.filter((l) => l.images?.length);
   return [
@@ -283,9 +284,10 @@ function writePrompt({ root, topic, category, notes, thumbNotes, shopconnect, fi
     EMBED_HELP,
     candidates.length ? `참고 링크에서 찾은 이미지 후보(실제 이미지 규칙에 맞는 것만, 글과 장면이 맞을 때만 쓴다. 맞는 게 없으면 안 써도 된다):\n${candidates.map((l) => `[${l.url}]\n${l.images.map((im) => `- ${im.src} (${im.note})`).join('\n')}`).join('\n')}` : '',
     '',
+    written,
     '- 비대화형 백그라운드 실행이다. 질문하지 말고 스스로 판단해 끝까지 진행한다.',
     `- 중간 작업 파일(내려받은 원본·미리보기·스크립트)은 블로그 폴더의 tmp가 아니라 ${AI_WORK} 아래 이 글 전용 폴더에 둔다. 블로그 폴더에는 완성된 글 파일만 남긴다.`,
-    reviseDir ? `- 폴더를 새로 만들지 않는다. POST_DIR은 ${reviseDir} 그대로다.` : '- 중복 주제가 있으면 새 관점으로 별도 작성한다.',
+    reviseDir ? `- 폴더를 새로 만들지 않는다. POST_DIR은 ${reviseDir} 그대로다.` : '',
     '- 이미지 생성이 가능하면 규칙대로 생성한다. 불가능하면 이미지-재생성-프롬프트.txt를 남긴다.',
     '- 썸네일 등 이미지 속 글자는 이미지 생성으로 장면과 함께 만든다. 코드(PIL 등)로 글자를 얹지 않는다. 글자가 틀리면 다시 생성한다.',
     '- 규칙에 검증기(검사 스크립트)가 있으면 실행해 오류가 없을 때까지 고친다.',
@@ -480,13 +482,15 @@ const jobTypes = {
       const cands = autopost.candidates({ hot: readJson('hotkeywords.json', null), shortents: readJson('shortents.json', null) }, sources);
       if (!cands.length) throw new Error('주제 후보가 없습니다. 핫 키워드(네이버 로그인 필요)나 숏텐츠가 비어 있습니다');
       log(`후보 ${cands.length}개 (${sources.map((s) => autopost.SOURCES[s]).join('·')})`);
+      await syncHistory(root, account, log);
       const posts = await listPosts(root);
+      const past = pastPosts(root, posts, account).map((p) => p.title); // 폴더를 지운 글
       const titles = posts.map((p) => p.title);
       const known = categoriesOf(posts).filter((c) => c.id);
       const a = loadAuto();
       log(`${engine}로 주제 고르는 중`);
-      const raw = lastJson(await runAI(config, engine, autopost.pickPrompt({ cands, titles, avoid: a.picked, cats: categories.length ? known.filter((c) => categories.includes(c.id)) : known, count, hasRules: hasRules(root) }), { cwd: root, log: () => {} }));
-      picks = autopost.normalizePicks(raw, { cands, allowed: categories, known: known.map((c) => c.id), titles, avoid: a.picked, used: a.used, limit: count });
+      const raw = lastJson(await runAI(config, engine, autopost.pickPrompt({ cands, titles: [...titles, ...past], avoid: a.picked, cats: categories.length ? known.filter((c) => categories.includes(c.id)) : known, count, hasRules: hasRules(root) }), { cwd: root, log: () => {} }));
+      picks = autopost.normalizePicks(raw, { cands, allowed: categories, known: known.map((c) => c.id), titles, past, avoid: a.picked, used: a.used, limit: count });
       if (!picks.length) throw new Error('쓸 만한 주제를 고르지 못했습니다(이미 쓴 글과 겹치거나 AI 답이 맞지 않음)');
     } catch (e) { record('failed'); throw e; }
     for (const [i, pick] of picks.entries()) {
@@ -619,9 +623,7 @@ const jobTypes = {
     const picks = job.input.picks;
     job.result = { made: [], failed: [] }; saveJobs();
     // 함께 보면 좋은 글 후보: 블로그 RSS(발행된 글 최근 50편, 로그인 불필요). 못 읽으면 그 칸 없이 쓴다
-    const blogId = account.blogId || config.blogId || '';
-    const posts = blogId ? await fetch(`https://rss.blog.naver.com/${encodeURIComponent(blogId)}.xml`, { signal: AbortSignal.timeout(15000) })
-      .then((r) => (r.ok ? r.text() : '')).then(shop.parseRss).catch(() => []) : [];
+    const posts = await blogRss(account);
     log(posts.length ? `함께 보면 좋은 글 후보: 발행 글 ${posts.length}편(블로그 RSS)` : '함께 보면 좋은 글: 블로그 RSS를 읽지 못해 생략');
     for (const [i, item] of picks.entries()) {
       log(`[${i + 1}/${picks.length}] ${item.name}`);
@@ -708,8 +710,18 @@ const jobTypes = {
       if (images.length) log(`  이미지 후보 ${images.length}개`);
       linkTexts.push({ url, text: page?.text?.replace(/\n{3,}/g, '\n\n').slice(0, 6000) || '', images });
     }
+    // 이미 쓴 글: 폴더를 지웠어도 글기록.json과 블로그 RSS로 찾는다. 고쳐 쓰기·다시 쓰기는 자기 자신과 겹치므로 보지 않는다
+    let written = '';
+    if (!inPlace) {
+      const account = naverAccountOrNone(job.input.account) || defaultNaverOf();
+      await syncHistory(root, account, log);
+      const now = await listPosts(root);
+      const similar = similarPosts(job.input.topic.replace(/^쇼핑 커넥트 상품 글: /, ''), [...now.map((p) => ({ ...p, date: p.created, link: linkOf(root, p) })), ...pastPosts(root, now, account)]);
+      if (similar.length) log(`비슷한 기존 글 ${similar.length}편: ${similar.slice(0, 3).map((p) => p.title).join(' / ')}`);
+      written = historyNotes(similar, { stop: !job.input.shopconnect && !job.input.product });
+    }
     log(`${engine} 실행 · 주제: ${job.input.topic}`);
-    const output = await runAI(config, engine, writePrompt({ ...job.input, reviseDir: inPlace ? job.input.reviseDir : '', root, sourceText, linkTexts }), { cwd: root, log });
+    const output = await runAI(config, engine, writePrompt({ ...job.input, reviseDir: inPlace ? job.input.reviseDir : '', root, sourceText, linkTexts, written }), { cwd: root, log });
     // 상품 정보를 못 읽었을 때처럼 AI가 글을 만들지 않고 이유만 돌려준 경우(FAIL: …) — 엉뚱한 새 폴더를 글로 착각하지 않게 바로 실패로 한다
     const refusal = !POST_RE.test(output) && output.match(/^FAIL:\s*(.+)$/m);
     if (refusal) throw new Error(refusal[1].trim());
@@ -731,6 +743,7 @@ const jobTypes = {
       meta.shopconnect = shop.metaOf(job.input.shopconnect);
       await fs.writeFile(metaFile, JSON.stringify(meta, null, 2));
     }
+    await syncHistory(root, naverAccountOrNone(job.input.account) || defaultNaverOf(), log, { rss: false }); // 폴더를 지우기 전에 기록부터
     if (job.input.draft) await draft(postDir, log, job.input.account);
     return { postDir };
   },
@@ -751,16 +764,18 @@ const jobTypes = {
     const engine = job.input.engine || config.engine;
     log(`${engine}로 추천 정리 중`);
     // 블로그마다 분류·기록 방식이 달라서, 분류 목록과 이미 쓴 글 제목을 직접 넘긴다
-    const posts = await listPosts(curRoot());
-    const cats = categoriesOf(posts).filter((c) => c.id);
+    await syncHistory(curRoot(), defaultNaverOf(), log);
+    const folderPosts = await listPosts(curRoot());
+    const posts = [...folderPosts, ...pastPosts(curRoot(), folderPosts, defaultNaverOf())];
+    const cats = categoriesOf(folderPosts).filter((c) => c.id);
     const prompt = [
       '아래는 네이버 크리에이터 어드바이저의 주제별 인기유입검색어(어제 기준, 괄호는 순위 변동·new는 새로 등장)와 숏텐츠 목록이다.',
-      '이 폴더에 AGENTS.md가 있으면 블로그 성격과 분류 기준을 참고하라. 아래 "이미 쓴 글"과 겹치는 주제는 빼라.',
+      '이 폴더에 AGENTS.md가 있으면 블로그 성격과 분류 기준을 참고하라. 규칙에 "주제 기준"이 있으면 그 기준으로 고른다. 아래 "이미 쓴 글"과 겹치는 주제는 빼라.',
       '파일은 수정하지 말고, 결과를 JSON 하나로만 출력하라:',
       `{"reward":[{"keyword":"","note":""}],"shortents":[{"topic":"","note":""}],"picks":[{"topic":"","category":"${cats.length ? cats.map((c) => c.id).join('|') : ''}","main_keyword":"","why":"","angle":""}]}`,
       cats.length ? `category는 다음 분류 폴더 중 하나: ${cats.map((c) => c.name).join(', ')}` : 'category는 빈 문자열로 둔다.',
       'picks는 지금 올리기 좋은 순서로 5~10개. 화면에 없는 숫자를 지어내지 마라.',
-      '', '=== 이미 쓴 글 (최근 80편) ===', ...posts.slice(0, 80).map((p) => `- ${p.title}`),
+      '', '=== 이미 쓴 글 (최근 300편) ===', ...posts.slice(0, 300).map((p) => `- ${p.title}`),
       '', '=== 핫 키워드 ===', out.reward || '(없음)', '', '=== 숏텐츠 ===', out.shortents || '(없음)'
     ].join('\n');
     const parsed = lastJson(await runAI(config, engine, prompt, { cwd: curRoot(), log: () => {} }));
@@ -877,6 +892,10 @@ async function keepFresh() {
 }
 setTimeout(keepFresh, 15_000);
 setInterval(keepFresh, 10 * 60_000);
+// RSS는 최근 50편만 준다 → 글을 안 쓰는 날에도 6시간마다 기록해 빠지는 글이 없게
+const historyTick = () => syncHistory(curRoot(), defaultNaverOf());
+setTimeout(historyTick, 10_000).unref();
+setInterval(historyTick, 6 * 3600_000).unref();
 
 async function draft(postDir, log, accountId) {
   const account = naverAccount(accountId);
@@ -944,6 +963,49 @@ async function listPosts(root = curRoot()) {
     });
   }
   return posts.sort((a, b) => String(b.created).localeCompare(String(a.created)) || b.name.localeCompare(a.name));
+}
+
+// ---- 글 기록(글기록.json): 글 폴더를 지워도 남는다. 규칙·판정은 history.mjs ----
+const blogIdOf = (account) => account?.blogId || config.blogId || '';
+// 발행된 글 최근 50편(로그인 불필요). 못 읽으면 빈 목록
+async function blogRss(account) {
+  const blogId = blogIdOf(account);
+  if (!blogId) return [];
+  return fetch(`https://rss.blog.naver.com/${encodeURIComponent(blogId)}.xml`, { signal: AbortSignal.timeout(15000) })
+    .then((r) => (r.ok ? r.text() : '')).then(shop.parseRss).catch(() => []);
+}
+const folderKey = (root, dir) => path.relative(root, dir).replace(/\\/g, '/');
+// 폴더와 RSS에서 본 글을 기록에 더한다. 기록을 못 써도 글쓰기는 계속한다
+let historyLine = Promise.resolve();
+function syncHistory(root, account, log = () => {}, { rss = true } = {}) {
+  historyLine = historyLine.then(async () => {
+    if (!rootOk(root)) return;
+    const blog = blogIdOf(account);
+    const published = rss ? await blogRss(account) : [];
+    const found = await scanPosts(root);
+    const old = readHistory(root); // 읽고 쓰는 사이를 짧게 — 다른 PC가 같은 파일을 쓸 수 있다
+    const next = mergeHistory(old, [
+      ...found.map(({ dir, cat, meta }) => ({ title: meta.title, keyword: meta.main_keyword, category: cat, folder: folderKey(root, dir), date: meta.created_at, productNo: meta.shopconnect?.productNo })),
+      ...published.map((p) => ({ title: p.title, link: p.link, date: p.date, blog }))
+    ]);
+    if (JSON.stringify(next) === JSON.stringify(old)) return;
+    await writeHistory(root, next);
+    if (next.length > old.length) log(`글 기록 ${next.length}편(새로 ${next.length - old.length}편)`);
+  }).catch((e) => { log(`글 기록을 갱신하지 못함: ${e.message}`); console.error('글 기록:', e.message); });
+  return historyLine;
+}
+const historyOf = (root) => { try { return rootOk(root) ? readHistory(root) : []; } catch { return []; } };
+// 기록에는 있지만 지금 폴더에는 없는 글(같은 폴더를 쓰는 다른 블로그 글은 뺀다)
+function pastPosts(root, posts, account) {
+  const blog = blogIdOf(account);
+  const have = new Set(posts.map((p) => folderKey(root, p.path)));
+  return historyOf(root).filter((p) => !have.has(p.folder) && (!p.blog || !blog || p.blog === blog));
+}
+const linkOf = (root, post) => historyOf(root).find((p) => p.folder === folderKey(root, post.path))?.link || '';
+// 숏텐츠·핫 키워드의 '비슷한 글이 있어요' 표시용
+async function knownPosts(root = curRoot(), account = defaultNaverOf()) {
+  const posts = await listPosts(root);
+  return [...posts, ...pastPosts(root, posts, account).map((p) => ({ title: p.title, path: '' }))];
 }
 
 // 분류 = 글이 들어 있는 폴더. 이름은 글 meta의 분류명 중 가장 많은 것, 없으면 폴더 이름
@@ -1057,7 +1119,7 @@ const routes = {
   // 숏텐츠 목록: 지금 목록 먼저(순위순), 그다음 최근에 보였던 것. 비슷한 글·글쓰기 작업 상태를 붙인다
   'GET /api/shortents': async () => {
     const st = readJson('shortents.json', { items: {} });
-    const posts = await listPosts();
+    const posts = await knownPosts();
     const current = new Set(st.current || []);
     const items = Object.values(st.items || {}).map((x) => {
       const job = x.jobId ? jobs.find((j) => j.id === x.jobId) : null;
@@ -1111,7 +1173,7 @@ const routes = {
   },
   'GET /api/hotkeywords': async () => {
     const st = readJson('hotkeywords.json', {});
-    const posts = await listPosts();
+    const posts = await knownPosts();
     const jobOf = (q) => { const job = st.jobs?.[q] && jobs.find((j) => j.id === st.jobs[q]); return job ? { id: job.id, status: job.status } : null; };
     return {
       date: st.date || null, fetchedAt: st.fetchedAt || null, lastError: st.lastError || null, loggedIn: Boolean(defaultSession()?.loggedIn), busy: Boolean(hotBusy),
@@ -1346,7 +1408,12 @@ const routes = {
   },
   // 글 자동화: 스케줄 목록·오늘 편 수·최근 실행(작업 + 건너뜀). 계정마다 고를 수 있는 분류도 함께 준다
   // 쇼핑 커넥트: 요일표(config.shopconnect.weekdays, 일~토 7칸)와 마지막 검색 후보
-  'GET /api/shopconnect': async () => ({ weekdays: shop.normalizeWeekdays(config.shopconnect?.weekdays), last: readJson('shopconnect.json', {}).last || null }),
+  'GET /api/shopconnect': async () => {
+    const last = readJson('shopconnect.json', {}).last || null;
+    const done = new Map(historyOf(rootOf(naverAccountOrNone(last?.account))).filter((p) => p.productNo).map((p) => [p.productNo, p.title]));
+    if (last) last.items = (last.items || []).map((x) => ({ ...x, written: done.get(shop.metaOf(x).productNo) || '' })); // 이미 글을 쓴 상품 표시
+    return { weekdays: shop.normalizeWeekdays(config.shopconnect?.weekdays), last };
+  },
   'POST /api/shopconnect/weekdays': async (req) => {
     const weekdays = shop.normalizeWeekdays(JSON.parse(await body(req)).weekdays);
     config.shopconnect = { ...(config.shopconnect || {}), weekdays };

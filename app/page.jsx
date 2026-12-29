@@ -1879,6 +1879,7 @@ function ShopConnect({ jobs, naver, categories, hasRules, rootOk, root, engine: 
                       <span className="muted">{c.store}</span>
                       <span>{c.discount > 0 && <><s className="muted">{won(c.price)}</s> <b className="sc-off">{c.discount}%</b> </>}<b>{won(c.salePrice)}</b></span>
                       <span className="sc-rate">★ {c.rating || '-'} · 리뷰 {c.reviews.toLocaleString('ko-KR')}</span>
+                      {c.written && <span className="warn-line">이미 쓴 상품이에요: {c.written}</span>}
                       <a className="plain-link" href={c.productUrl} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>상품 페이지</a>
                     </span>
                   </label>

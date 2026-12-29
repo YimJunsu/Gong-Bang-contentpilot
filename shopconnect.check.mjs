@@ -125,6 +125,7 @@ const rss = '<rss><channel><item><category><![CDATA[상품]]></category><title><
 const posts = parseRss(rss);
 assert.deepEqual(posts.map((p) => p.link), ['https://blog.naver.com/me/111', 'https://blog.naver.com/me/222', 'https://blog.naver.com/me/333']);
 assert.equal(posts[2].title, '캐시미어 니트 & 코트');
+assert.equal(parseRss(rss.replace('<guid>', '<pubDate>Fri, 25 Dec 2026 23:30:00 +0000</pubDate><guid>'))[0].date, '2026-12-26'); // 한국 날짜
 const rel = relatedCandidates(posts, { name: '미니 캐시미어 쁘띠 목도리', store: '블루보넷bluebonnet' });
 assert.deepEqual(rel.map((p) => p.link), ['https://blog.naver.com/me/333', 'https://blog.naver.com/me/222']); // 같은 상품 글 빠짐, 겹치는 낱말 순
 assert.equal(relatedNotes([]), '');

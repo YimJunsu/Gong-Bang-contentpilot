@@ -88,6 +88,7 @@ const common = { cands, titles: ['아이유 콘서트 예매 후기'], avoid: []
 const picked = normalizePicks(raw, { ...common, allowed: ['A', 'B'], known: ['A', 'B'] });
 assert.deepEqual(picked.map((p) => p.ref), ['S1', 'H2'], '없는 번호·겹침·허용 분류 밖·중복 후보 제거');
 assert.equal(picked[0].shortentsId, 'g1');
+assert.deepEqual(normalizePicks(raw, { ...common, titles: [], past: ['아이유 콘서트 예매 방법', '드라마 촬영지'], allowed: ['A'], known: ['A'] }).map((p) => p.ref), ['H3', 'S1', 'H2'], '지운 글도 막되 낱말 하나 겹침은 통과');
 assert.equal(normalizePicks(raw, { ...common, allowed: ['A'], known: ['A'] }).find((p) => p.ref === 'H3')?.category, 'A', '분류가 하나뿐이면 그 분류로');
 assert.equal(normalizePicks(raw, { ...common, allowed: [], known: ['A'] }).find((p) => p.ref === 'H3')?.category, '', '제한 없으면 모르는 분류는 비워 둠(글쓰기 AI가 판단)');
 assert.equal(normalizePicks(raw, { ...common, allowed: ['A'], known: ['A'], limit: 1 }).length, 1, 'limit');
