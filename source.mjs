@@ -65,6 +65,18 @@ export async function setDraftMark(postDir, mark) {
   await fs.writeFile(metaPath(postDir), JSON.stringify(meta, null, 2));
 }
 
+// AI가 글을 끝까지 썼는지: 폴더만 있고 글이 없으면(조사 메모만 남기고 멈춘 경우) 이유를 돌려준다. 문제없으면 ''
+export async function unfinishedPost(postDir) {
+  const names = await fs.readdir(postDir).catch(() => []);
+  const html = names.find((n) => /\.html?$/i.test(n));
+  if (!html) return '본문 HTML 파일이 없습니다';
+  const body = (await fs.readFile(path.join(postDir, html), 'utf8').catch(() => '')).replace(/<(head|style|script)\b[\s\S]*?<\/\1>/gi, '').replace(/<[^>]*>/g, '');
+  if (!body.trim()) return '본문 HTML이 비어 있습니다';
+  if (!names.includes('meta.json')) return 'meta.json이 없습니다';
+  try { if (!text(JSON.parse((await fs.readFile(metaPath(postDir), 'utf8')).replace(/^\uFEFF/, ''))?.title, 200)) return 'meta.json에 제목이 없습니다'; } catch { return 'meta.json을 읽지 못했습니다(형식 오류)'; }
+  return '';
+}
+
 // 새로 생긴 폴더 중 이 작업이 만든 것: 작업 기록에 이름이 가장 많이 나온 것 하나.
 // 기록에 없으면 고르지 않는다 — 드라이브로 다른 PC의 글이 방금 내려왔을 수 있다.
 export function ownFolder(dirs, log) {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { readSource, findSources, setDraftMark, ownFolder } from './source.mjs';
+import { readSource, findSources, setDraftMark, ownFolder, unfinishedPost } from './source.mjs';
 
 const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'gb-source-'));
 try {
@@ -38,6 +38,24 @@ try {
   assert.deepEqual(await meta(), { title: '글', tags: ['가'], draft: { at: '2026-12-27T00:00:00.000Z', account: '나' } });
   await setDraftMark(blog, null);
   assert.deepEqual(await meta(), { title: '글', tags: ['가'] });
+
+  // 글이 없는 폴더는 완성으로 보지 않는다
+  const post = path.join(tmp, 'post');
+  await fs.mkdir(post);
+  const file = (name, body) => fs.writeFile(path.join(post, name), body);
+  assert.match(await unfinishedPost(path.join(tmp, '없음')), /HTML 파일이 없/);
+  await file('조사메모-미완성.txt', '메모');
+  assert.match(await unfinishedPost(post), /HTML 파일이 없/);
+  await file('글.html', '<html><head><title>제목</title></head><body> </body></html>');
+  assert.match(await unfinishedPost(post), /비어/);
+  await file('글.html', '<html><body><p>본문</p></body></html>');
+  assert.match(await unfinishedPost(post), /meta\.json이 없/);
+  await file('meta.json', '{깨짐');
+  assert.match(await unfinishedPost(post), /형식 오류/);
+  await file('meta.json', '{}');
+  assert.match(await unfinishedPost(post), /제목이 없/);
+  await file('meta.json', '\uFEFF{"title":"글"}');
+  assert.equal(await unfinishedPost(post), '');
 
   // 이 작업이 만든 폴더만: 기록에 없는 폴더(다른 PC에서 동기화된 글)는 고르지 않는다
   assert.equal(ownFolder(['X:/a/20261227-내글', 'X:/a/20261227-남의글'], '... 20261227-내글\\assets'), 'X:/a/20261227-내글');

@@ -31,7 +31,7 @@ import * as lf from './longform.mjs';
 import { runLongform } from './longform-run.mjs';
 import * as pps from './ppshorts.mjs';
 import { runPpShort } from './ppshorts-render.mjs';
-import { readSource, findSources, driveBases, setDraftMark, ownFolder, DEFAULT_THUMB } from './source.mjs';
+import { readSource, findSources, driveBases, setDraftMark, ownFolder, unfinishedPost, DEFAULT_THUMB } from './source.mjs';
 import { readHistory, mergeHistory, writeHistory, similarPosts, historyNotes } from './history.mjs';
 import { createReadStream } from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -291,7 +291,8 @@ function writePrompt({ root, topic, category, notes, thumbNotes, shopconnect, fi
     '- 이미지 생성이 가능하면 규칙대로 생성한다. 불가능하면 이미지-재생성-프롬프트.txt를 남긴다.',
     '- 썸네일 등 이미지 속 글자는 이미지 생성으로 장면과 함께 만든다. 코드(PIL 등)로 글자를 얹지 않는다. 글자가 틀리면 다시 생성한다.',
     '- 규칙에 검증기(검사 스크립트)가 있으면 실행해 오류가 없을 때까지 고친다.',
-    '- 맨 마지막 줄에 정확히 `POST_DIR=<게시물 폴더 절대경로>` 한 줄을 출력한다.'
+    '- 조사 메모나 임시 폴더에서 멈추지 않는다. 확인 안 되는 내용은 빼고 본문·이미지·meta.json까지 완성한다. 그래도 완성할 수 없으면 POST_DIR 대신 `FAIL: 이유` 한 줄을 출력한다.',
+    '- 완성했으면 맨 마지막 줄에 정확히 `POST_DIR=<게시물 폴더 절대경로>` 한 줄을 출력한다.'
   ].filter((line) => line !== '').join('\n');
 }
 
@@ -727,6 +728,9 @@ const jobTypes = {
     if (refusal) throw new Error(refusal[1].trim());
     const postDir = output.match(POST_RE)?.[1]?.trim().replace(/^`|`$/g, '') || (inPlace ? job.input.reviseDir : await newestPostSince(since, root, job));
     if (!postDir || !existsSync(postDir)) throw new Error('게시물 폴더를 찾지 못했습니다');
+    // 폴더가 있어도 글이 없으면 실패다. 완료로 두면 빈 결과를 모르고 지나친다(2026-12-29 후쿠오카 약국 쇼핑)
+    const unfinished = insideRoot(postDir) ? await unfinishedPost(postDir) : '블로그 작업 폴더 밖에 만들었습니다';
+    if (unfinished) throw new Error(`글이 완성되지 않았습니다: ${unfinished}. 작업 로그 끝에서 AI가 멈춘 이유를 확인하세요`);
     log(`게시물 폴더: ${postDir}`);
     if (inPlace) {
       // AI가 meta.json을 새로 쓰며 표시를 지웠을 수도 있어 둘 다 확인해 지운다
